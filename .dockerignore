@@ -8,3 +8,6 @@ work
 **/*.db
 **/*.log
 **/*.pid
+examples
+tests
+docs

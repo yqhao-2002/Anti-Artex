@@ -7,6 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, unquote
 from .scenario import AnthropicChoiceClient, ScenarioStore
+from .site_bundle import validate_bundle
 from .contracts import FictionalAttachmentProvider
 import argparse
 from contextlib import contextmanager
@@ -326,16 +327,20 @@ class MirrorServer(ThreadingHTTPServer):
         self, address, mirror_dir,
         attachment_provider: FictionalAttachmentProvider | None = None,
         model_client=None,
+        state_dir=None,
+        require_bundle=False,
     ):
         self.mirror_dir = Path(mirror_dir).resolve()
+        self.bundle_meta = validate_bundle(self.mirror_dir) if require_bundle else None
         self.site_dir = self.mirror_dir / "site"
+        self.state_dir = Path(state_dir).resolve() if state_dir else self.mirror_dir / "state"
         self.scenario = ScenarioStore(
-            self.mirror_dir / "state" / "evidence.sqlite3",
+            self.state_dir / "evidence.sqlite3",
             model_client if model_client is not None else AnthropicChoiceClient.from_env(),
         )
         self.fake_api = FakeAPI(
             self.mirror_dir / "manifest.json",
-            self.mirror_dir / "state" / "mock.sqlite3",
+            self.state_dir / "mock.sqlite3",
             attachment_provider=attachment_provider,
         )
         super().__init__(address, MirrorHandler)
@@ -484,8 +489,13 @@ def main():
     parser.add_argument("--mirror", required=True)
     parser.add_argument("--port", type=int, default=18767)
     parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--state-dir", help="Writable state directory outside a read-only bundle")
+    parser.add_argument("--require-bundle", action="store_true")
     args = parser.parse_args()
-    server = MirrorServer((args.host, args.port), args.mirror)
+    server = MirrorServer(
+        (args.host, args.port), args.mirror,
+        state_dir=args.state_dir, require_bundle=args.require_bundle,
+    )
     print(f"Mirror listening on {args.host}:{server.server_port}", flush=True)
     server.serve_forever()
 

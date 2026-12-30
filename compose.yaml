@@ -7,7 +7,8 @@ services:
     ports:
       - "127.0.0.1:18769:8080"
     volumes:
-      - mirror_state:/mirror/state
+      - ${ANTI_ARTEX_BUNDLE_DIR:-./work/lanport-bundle}:/bundle:ro
+      - mirror_state:/state
     security_opt:
       - no-new-privileges:true
     cap_drop:

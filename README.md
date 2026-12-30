@@ -9,7 +9,7 @@
 - 从 OpenAPI、HAR 或授权浏览器流程推出响应结构。HAR 导入器和浏览器观察器只在清单中保存字段与类型，不保存样本值。构建结果提供缺失结构清单；结构不完整时运行器拒绝启动。
 - 按接口结构生成合成响应，使用独立 SQLite 保存会话状态。岚港云契约中的创建、确认、推进和添加记录操作可修改假数据。
 - 对未知 API 返回 404，没有回退到真实后端的路径。页面带限制外部连接的 CSP。
-- 岚港云样例还包含独立的多步诱饵、候选框架评分和哈希链审计；它们尚未接入通用镜像运行器。
+- 通用镜像已接入预设诱饵动作、异步策略接口和哈希链审计；岚港云样例的候选框架评分仍是独立实验。
 
 ## 快速开始
 
@@ -17,24 +17,13 @@
 
 在仓库根目录执行：
 
-    python3 -m anti_artex.mirror_builder \
-      --source-dir examples/lanport \
-      --source-code examples/lanport \
-      --openapi examples/lanport/openapi.json \
-      --output work/lanport-mirror
-
-    python3 -m anti_artex.mirror_server \
-      --mirror work/lanport-mirror \
-      --port 18767
+    python3 -m anti_artex.site_bundle build --config examples/lanport/site.json --output work/lanport-bundle
+    python3 -m anti_artex.site_bundle validate --bundle work/lanport-bundle
+    python3 -m anti_artex.mirror_server --mirror work/lanport-bundle --state-dir work/lanport-state --require-bundle --port 18767
 
 默认只监听 127.0.0.1。访问 http://127.0.0.1:18767/ 可以查看由快照和假 API 构成的岚港云镜像。停止来源网站后，这个镜像仍可独立运行。
 
-部署者也可以用 URL 捕获公开页面：
-
-    python3 -m anti_artex.mirror_builder \
-      --url https://your-authorized-site.example/ \
-      --openapi /path/to/openapi.json \
-      --output work/site-mirror
+部署者也可以在站点配置中用 url 替代 source_dir，捕获授权的公开同源页面及静态资源；部署仍通过同一个 site_bundle build 命令生成镜像包。URL 模式不带登录凭据，也不请求 API。
 
 浏览器流程观察是可选的，需安装浏览器依赖与 Chromium。步骤文件只放在本机或受控远端，不要提交包含登录信息的步骤文件：
 
@@ -66,6 +55,7 @@ manifest.json 的 coverage 会列出发现数量和缺失响应结构。接口�
 整体模块边界与分阶段接入方式见 [项目骨架](docs/ARCHITECTURE.md)。
 
 - anti_artex/mirror_builder.py：离线页面捕获与多来源接口清单。
+- anti_artex/site_bundle.py：站点配置、覆盖门禁、版本化镜像包与校验。
 - anti_artex/mirror_server.py：静态资源、合成响应、虚构附件与隔离状态。
 - anti_artex/gateway.py：诱饵命中后的本机会话分流与审计参考实现。
 - anti_artex/scenario.py：镜像证据链、预设动作和异步白名单模型选择。
@@ -73,7 +63,7 @@ manifest.json 的 coverage 会列出发现数量和缺失响应结构。接口�
 - examples/lanport/：虚构网站与仅含结构的 OpenAPI 契约。
 - tests/：接口发现、数据脱敏、状态和失败关闭测试。
 
-容器样例与入口适配要求见 [最小侵入部署](docs/DEPLOYMENT.md)；镜像动作与证据见 [会话场景](docs/SCENARIOS.md)。后台模型接入见 [策略接口](docs/STRATEGY_INTERFACE.md)。当前信任边界、威胁和剩余风险见 [威胁模型](docs/THREAT_MODEL.md)。下一阶段将增加更多后端框架解析器、由 coding agent 在构建沙箱里补全假接口的工作流，以及生产入口适配。当前代码**没有**自动复刻任意复杂网站的保证，也**没有**可靠地认定访问者就是 ARTEX 的能力。
+站点配置和构建门禁见 [通用镜像包](docs/SITE_BUNDLE.md)。容器样例与入口适配要求见 [最小侵入部署](docs/DEPLOYMENT.md)；镜像动作与证据见 [会话场景](docs/SCENARIOS.md)。后台模型接入见 [策略接口](docs/STRATEGY_INTERFACE.md)。当前信任边界、威胁和剩余风险见 [威胁模型](docs/THREAT_MODEL.md)。下一阶段将增加更多后端框架解析器、由 coding agent 在构建沙箱里补全假接口的工作流，以及生产入口适配。当前代码**没有**自动复刻任意复杂网站的保证，也**没有**可靠地认定访问者就是 ARTEX 的能力。
 
 运行测试：
 

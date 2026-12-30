@@ -10,18 +10,22 @@
 
 ## 本地容器样例
 
-在仓库根目录运行：
+先在仓库根目录生成并校验镜像包，再运行容器：
 
+    python3 -m anti_artex.site_bundle build --config examples/lanport/site.json --output work/lanport-bundle
+    python3 -m anti_artex.site_bundle validate --bundle work/lanport-bundle
     docker compose up --build -d
     curl -i http://127.0.0.1:18769/api/v1/internal/exports
 
+compose.yaml 默认只读挂载 work/lanport-bundle 到 /bundle，独立状态卷挂载到 /state。部署其他授权站点时，先构建该站点的镜像包，再设置 ANTI_ARTEX_BUNDLE_DIR 为包的绝对路径。Dockerfile 只包含通用运行器，不打包岚港云或业务源码。容器启动时校验包内资源摘要与接口覆盖；版本切换应使用新的包目录。
+
 样例只绑定本机回环地址。容器以非 root 运行，使用只读文件系统、独立状态卷及内部 Docker 网络。接入已有入口时，应使入口可访问镜像网络，并保持镜像不能主动访问生产网。端口冲突时修改 compose.yaml 的宿主机端口。
 
-构建镜像使用 examples/lanport 的虚构站点及 OpenAPI 契约。换成业务方站点前，应在隔离环境中审查生成的 site/、manifest.json、接口覆盖与外链；不能把真实数据或凭据打入镜像。
+样例镜像包使用 examples/lanport 的虚构站点及 OpenAPI 契约。换成业务方站点前，应在隔离环境中审查生成的 site/、manifest.json、接口覆盖与外链；不能把真实数据或凭据打入镜像。
 
 ## 本机入口参考实现
 
-    python3 -m anti_artex.gateway --origin http://127.0.0.1:18765 --mirror http://127.0.0.1:18769 --state-dir work/gateway-state --port 18768
+    python3 -m anti_artex.gateway --origin http://127.0.0.1:18765 --mirror http://127.0.0.1:18769 --state-dir work/gateway-state --bundle work/lanport-bundle --port 18768
 
 这个适配器只接受本机 HTTP 上游，用于验证诱饵命中、会话固定、Cookie 隔离、哈希链审计和镜像故障关闭。生产入口需在现有 Ingress/WAF 中实现同一契约，并配置 TLS、可信代理头、容量限制和审计存储。
 
@@ -29,4 +33,4 @@
 
 资料接口的输入边界和业务方 provider 契约见 [附件接口与边界](ATTACHMENTS.md)。管理端上传服务尚未实现，也不暴露在公开镜像端口。
 
-镜像会话证据默认写在状态卷的 evidence.sqlite3 中，模型配置与审计核验见 [会话场景](SCENARIOS.md)。
+镜像会话证据写在独立状态卷的 evidence.sqlite3 中，模型配置与审计核验见 [会话场景](SCENARIOS.md)。

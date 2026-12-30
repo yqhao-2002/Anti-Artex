@@ -24,6 +24,7 @@ import urllib.error
 import urllib.request
 import uuid
 
+from .site_bundle import validate_bundle
 from .contracts import DetectionDecision, RequestObservation, RouteDecision
 
 MAX_BODY = 1024 * 1024
@@ -418,13 +419,20 @@ def main():
     parser.add_argument("--state-dir", required=True)
     parser.add_argument("--port", type=int, default=18768)
     parser.add_argument("--canary", action="append", default=[])
+    parser.add_argument("--bundle", help="Validated mirror bundle containing canary paths")
     args = parser.parse_args()
+    if args.bundle and args.canary:
+        parser.error("Use either --bundle or --canary")
+    canaries = (
+        set(validate_bundle(Path(args.bundle))["canary_paths"]) if args.bundle
+        else set(args.canary) if args.canary else None
+    )
     server = GatewayServer(
         ("127.0.0.1", args.port),
         args.origin,
         args.mirror,
         Path(args.state_dir),
-        set(args.canary) if args.canary else None,
+        canaries,
     )
     print(f"Gateway listening on 127.0.0.1:{server.server_port}", flush=True)
     server.serve_forever()

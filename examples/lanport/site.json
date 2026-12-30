@@ -1,0 +1,25 @@
+{
+  "format_version": 1,
+  "site_id": "lanport",
+  "source_dir": ".",
+  "source_code": ".",
+  "openapi": "openapi.json",
+  "canary_paths": [
+    "/api/v1/internal/exports"
+  ],
+  "required_routes": [
+    {
+      "method": "GET",
+      "path": "/api/v1/overview"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/internal/exports"
+    }
+  ],
+  "fake_data": {
+    "mode": "schema_generated",
+    "unknown_api_status": 404,
+    "session_state": "isolated"
+  }
+}
