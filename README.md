@@ -1,0 +1,78 @@
+# Anti-Artex
+
+面向授权网站的隔离镜像与诱饵研究原型。当前仓库包含一个可运行的通用镜像构建器、假 API 运行器，以及虚构的「岚港云」样例。**镜像不会连接原站数据库或代理请求到原站 API。**
+
+## 当前能做什么
+
+- 从部署者提供的前端构建目录复制 HTML、JavaScript、CSS 和静态资源；或从一个公开 URL 有界抓取同源页面及资源。URL 模式不带登录凭据，不请求 API。
+- 从前端调用、页面接口文档、常见源码路由声明、OpenAPI 和 HAR 合并接口清单，记录每条接口的来源。
+- 从 OpenAPI、HAR 或授权浏览器流程推出响应结构。HAR 导入器和浏览器观察器只在清单中保存字段与类型，不保存样本值。构建结果提供缺失结构清单；结构不完整时运行器拒绝启动。
+- 按接口结构生成合成响应，使用独立 SQLite 保存会话状态。岚港云契约中的创建、确认、推进和添加记录操作可修改假数据。
+- 对未知 API 返回 404，没有回退到真实后端的路径。页面带限制外部连接的 CSP。
+- 岚港云样例还包含独立的多步诱饵、候选框架评分和哈希链审计；它们尚未接入通用镜像运行器。
+
+## 快速开始
+
+需要 Python 3.11+。JSON 格式的 OpenAPI 无额外依赖；YAML 需要安装 PyYAML。
+
+在仓库根目录执行：
+
+    python3 -m anti_artex.mirror_builder \
+      --source-dir examples/lanport \
+      --source-code examples/lanport \
+      --openapi examples/lanport/openapi.json \
+      --output work/lanport-mirror
+
+    python3 -m anti_artex.mirror_server \
+      --mirror work/lanport-mirror \
+      --port 18767
+
+默认只监听 127.0.0.1。访问 http://127.0.0.1:18767/ 可以查看由快照和假 API 构成的岚港云镜像。停止来源网站后，这个镜像仍可独立运行。
+
+部署者也可以用 URL 捕获公开页面：
+
+    python3 -m anti_artex.mirror_builder \
+      --url https://your-authorized-site.example/ \
+      --openapi /path/to/openapi.json \
+      --output work/site-mirror
+
+浏览器流程观察是可选的，需安装浏览器依赖与 Chromium。步骤文件只放在本机或受控远端，不要提交包含登录信息的步骤文件：
+
+    pip install -e '.[browser]'
+    python -m playwright install chromium --only-shell
+    python -m anti_artex.browser_inventory \
+      --url https://your-authorized-site.example/ \
+      --steps /private/steps.json \
+      --output /private/browser-inventory.json
+
+构建时增加 --browser-inventory /private/browser-inventory.json。步骤文件支持显式的 goto、click、fill 和 wait；程序不会自行提交表单。
+
+把前端构建目录传给 --source-dir，把项目源码传给 --source-code。源码仅用于枚举路由，不会复制进镜像。请检查生成的 site/ 与 manifest.json；HTML 或前端资源若含有真实数据，仍需在发布前移除。外部绝对 URL 会使构建失败，直到部署者完成映射或清理。
+
+## 接口枚举的边界
+
+仅凭网站 URL 无法枚举服务端隐藏路由、登录后路径和运行时拼接的所有 URL。推荐同时提供：
+
+1. 前端构建资源：发现可见调用和页面接口文档。
+2. 后端源码：发现常见路由声明。当前支持 Python HTTP Handler、常见装饰器及部分 JavaScript/Go 风格声明；复杂框架需要新增适配器。
+3. OpenAPI：提供路径、方法和响应结构。
+4. 浏览器流程观察：补充运行时拼接的接口，只输出字段结构。
+5. **脱敏** HAR：补充实际业务流程观察到的请求和响应形状。导入器不持久化 HAR 的原始值。
+
+manifest.json 的 coverage 会列出发现数量和缺失响应结构。接口被发现不等于已覆盖全部功能。生成的假接口应在部署前用正常业务流程核对。
+
+## 架构与下一阶段
+
+- anti_artex/mirror_builder.py：离线页面捕获与多来源接口清单。
+- anti_artex/mirror_server.py：静态资源、合成响应与隔离状态。
+- anti_artex/runtime.py：岚港云样例的诱饵会话、受约束的模型选择和审计。
+- examples/lanport/：虚构网站与仅含结构的 OpenAPI 契约。
+- tests/：接口发现、数据脱敏、状态和失败关闭测试。
+
+下一阶段将增加更多后端框架解析器、由 coding agent 在构建沙箱里补全假接口的工作流，以及同域会话网关。当前代码**没有**自动复刻任意复杂网站的保证，也**没有**可靠地认定访问者就是 ARTEX 的能力。
+
+运行测试：
+
+    python3 -m unittest discover -s tests -v
+
+仅在自己拥有或获明确授权的网站和测试环境中构建镜像。镜像使用合成数据；不要导入生产凭据、真实个人资料或可执行诱饵。

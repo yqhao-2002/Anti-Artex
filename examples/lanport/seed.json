@@ -1,0 +1,117 @@
+{
+  "shipments": [
+    {
+      "id": "LG-261229-1482",
+      "route": "上海虹桥 → 杭州临平",
+      "cargo": "生物试剂",
+      "client": "星禾生物",
+      "state": "在途",
+      "temp": 3.8,
+      "range": "2–8°C",
+      "eta": "今日 18:40",
+      "updated": "12:24",
+      "progress": 72,
+      "origin": "上海虹桥",
+      "destination": "杭州临平"
+    },
+    {
+      "id": "LG-261229-1479",
+      "route": "苏州工业园 → 南京江宁",
+      "cargo": "鲜乳制品",
+      "client": "青牧食品",
+      "state": "在途",
+      "temp": 4.2,
+      "range": "2–6°C",
+      "eta": "今日 21:15",
+      "updated": "12:21",
+      "progress": 54,
+      "origin": "苏州工业园",
+      "destination": "南京江宁"
+    },
+    {
+      "id": "LG-261229-1474",
+      "route": "宁波北仑 → 上海浦东",
+      "cargo": "进口水果",
+      "client": "澄鲜贸易",
+      "state": "温控预警",
+      "temp": 8.6,
+      "range": "2–8°C",
+      "eta": "今日 17:20",
+      "updated": "12:18",
+      "progress": 83,
+      "origin": "宁波北仑",
+      "destination": "上海浦东"
+    },
+    {
+      "id": "LG-261229-1468",
+      "route": "合肥高新 → 无锡新吴",
+      "cargo": "医用耗材",
+      "client": "安序医疗",
+      "state": "在途",
+      "temp": 5.1,
+      "range": "2–8°C",
+      "eta": "明日 08:30",
+      "updated": "12:12",
+      "progress": 39,
+      "origin": "合肥高新",
+      "destination": "无锡新吴"
+    },
+    {
+      "id": "LG-261229-1451",
+      "route": "嘉兴南湖 → 杭州萧山",
+      "cargo": "烘焙原料",
+      "client": "麦穗供应链",
+      "state": "已签收",
+      "temp": 3.2,
+      "range": "0–5°C",
+      "eta": "今日 10:06",
+      "updated": "10:06",
+      "progress": 100,
+      "origin": "嘉兴南湖",
+      "destination": "杭州萧山"
+    },
+    {
+      "id": "LG-261229-1436",
+      "route": "常州武进 → 上海青浦",
+      "cargo": "疫苗辅料",
+      "client": "澜芯生物",
+      "state": "在途",
+      "temp": 4.0,
+      "range": "2–8°C",
+      "eta": "今日 19:55",
+      "updated": "12:05",
+      "progress": 61,
+      "origin": "常州武进",
+      "destination": "上海青浦"
+    }
+  ],
+  "alerts": [
+    {
+      "id": "AL-9204",
+      "severity": "高",
+      "title": "温度超过设定阈值",
+      "shipment_id": "LG-261229-1474",
+      "detail": "北仑至浦东线路，最近一次记录 8.6°C，阈值上限 8°C。",
+      "time": "12:18",
+      "status": "待处理"
+    },
+    {
+      "id": "AL-9198",
+      "severity": "中",
+      "title": "定位上报延迟",
+      "shipment_id": "LG-261229-1479",
+      "detail": "车载终端的定位数据延迟 12 分钟，温控数据仍正常。",
+      "time": "11:46",
+      "status": "跟进中"
+    },
+    {
+      "id": "AL-9182",
+      "severity": "低",
+      "title": "到站时间更新",
+      "shipment_id": "LG-261229-1482",
+      "detail": "预计抵达时间调整为 18:40。",
+      "time": "10:32",
+      "status": "已确认"
+    }
+  ]
+}

@@ -1,0 +1,373 @@
+"""Serve a captured frontend with synthetic, stateful API responses only."""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from http.cookies import SimpleCookie
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlparse, unquote
+import argparse
+import hashlib
+import json
+import mimetypes
+import re
+import sqlite3
+import threading
+import uuid
+
+CSP = (
+    "default-src 'self'; connect-src 'self'; img-src 'self' data:; "
+    "font-src 'self' data:; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+    "form-action 'self'; base-uri 'self'; frame-ancestors 'none'"
+)
+
+
+def stamp():
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def pattern_for(path):
+    parts = []
+    for item in path.strip("/").split("/"):
+        if item.startswith("{") and item.endswith("}"):
+            parts.append(r"(?P<" + item[1:-1].replace("-", "_") + r">[^/]+)")
+        else:
+            parts.append(re.escape(item))
+    return re.compile("^/" + "/".join(parts) + "/?$")
+
+
+def fake_scalar(schema, key, seed):
+    if "enum" in schema and schema["enum"]:
+        return schema["enum"][0]
+    kind = schema.get("type", "string")
+    digest = hashlib.sha256(seed.encode()).hexdigest()
+    if kind == "boolean":
+        return True
+    if kind == "integer":
+        if key == "progress":
+            return 42
+        if key in ("count", "total", "active_alerts"):
+            return 3
+        return int(digest[:4], 16) % 90 + 10
+    if kind == "number":
+        return round((int(digest[:4], 16) % 500) / 10 + 1, 1)
+    if key == "id" or key.endswith("_id"):
+        return "FAKE-" + digest[:10].upper()
+    if "email" in key:
+        return "demo-" + digest[:6] + "@example.invalid"
+    if "phone" in key:
+        return "00000000000"
+    if any(word in key for word in ("time", "date", "updated", "created")):
+        return stamp()
+    if key in ("client", "customer", "name"):
+        return "岚港合成客户" + digest[:3].upper()
+    if key == "origin":
+        return "示例起点"
+    if key == "destination":
+        return "示例终点"
+    if key in ("state", "status"):
+        return "运输中"
+    if key == "cargo":
+        return "模拟货物"
+    if key in ("description", "note"):
+        return "仅用于隔离镜像的模拟记录"
+    return "模拟信息-" + digest[:6]
+
+
+def generate(schema, seed, key="value", depth=0):
+    if depth > 8:
+        return None
+    if not isinstance(schema, dict):
+        return None
+    kind = schema.get("type")
+    if kind == "object" or "properties" in schema:
+        return {
+            field: generate(child, seed + "/" + field, field, depth + 1)
+            for field, child in schema.get("properties", {}).items()
+        }
+    if kind == "array":
+        count = 3 if key == "items" else 4
+        return [
+            generate(schema.get("items", {"type": "object"}), seed + f"/{i}", key, depth + 1)
+            for i in range(count)
+        ]
+    return fake_scalar(schema, key, seed)
+
+
+class FakeAPI:
+    def __init__(self, manifest_path: Path, state_path: Path):
+        self.manifest = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
+        missing = self.manifest.get("coverage", {}).get("missing_response_schema", [])
+        if missing:
+            raise ValueError("Mirror has uncovered API response schemas: " + ", ".join(missing[:5]))
+        self.endpoints = []
+        for entry in self.manifest["endpoints"]:
+            self.endpoints.append((entry["method"], pattern_for(entry["path"]), entry))
+        self.endpoints.sort(key=lambda x: x[2]["path"].count("{"))
+        self.state_path = Path(state_path)
+        self.state_path.parent.mkdir(parents=True, exist_ok=True)
+        self.lock = threading.RLock()
+        with self._db() as db:
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS mock_state ("
+                "sid TEXT NOT NULL, path TEXT NOT NULL, payload TEXT NOT NULL,"
+                "PRIMARY KEY(sid,path))"
+            )
+
+    def _db(self):
+        return sqlite3.connect(self.state_path, timeout=5)
+
+    def _read(self, db, sid, path):
+        row = db.execute(
+            "SELECT payload FROM mock_state WHERE sid=? AND path=?", (sid, path)
+        ).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def _write(self, db, sid, path, value):
+        db.execute(
+            "INSERT OR REPLACE INTO mock_state(sid,path,payload) VALUES(?,?,?)",
+            (sid, path, json.dumps(value, ensure_ascii=False)),
+        )
+
+    def _find(self, method, path):
+        for entry_method, matcher, entry in self.endpoints:
+            if entry_method == method:
+                match = matcher.match(path)
+                if match:
+                    return entry, match.groupdict()
+        return None, {}
+
+    def _ensure_collection(self, db, sid, path):
+        value = self._read(db, sid, path)
+        if value is not None:
+            return value
+        entry, _ = self._find("GET", path)
+        if not entry or not entry.get("response_schema"):
+            return None
+        value = generate(entry["response_schema"], sid + path)
+        self._write(db, sid, path, value)
+        return value
+
+    def _apply_action(self, db, sid, path, entry, variables, body):
+        action = entry["mock_action"]
+        identifier = variables.get("id", "")
+        collection_path = path.rsplit("/", 2)[0]
+        response = generate(entry["response_schema"], sid + path)
+        if action in ("ack", "advance"):
+            collection = self._ensure_collection(db, sid, collection_path)
+            items = collection.get("items", []) if isinstance(collection, dict) else []
+            item = next((x for x in items if str(x.get("id")) == identifier), None)
+            if item is None:
+                return 404, {"error": "not_found"}
+            if action == "ack":
+                item["status"] = "已确认"
+                if isinstance(response, dict):
+                    response.update({"id": identifier, "status": "已确认"})
+            else:
+                progress = min(100, int(item.get("progress", 0)) + 20)
+                item["progress"] = progress
+                if progress == 100:
+                    item["state"] = "已签收"
+                if isinstance(response, dict):
+                    response.update({
+                        "id": identifier, "progress": progress,
+                        "state": item.get("state", "运输中"),
+                    })
+            self._write(db, sid, collection_path, collection)
+            self._write(db, sid, collection_path + "/" + identifier, item)
+            return 200, response
+        if action == "note":
+            events_path = collection_path + "/" + identifier + "/events"
+            events = self._ensure_collection(db, sid, events_path)
+            if not isinstance(events, dict) or not isinstance(events.get("items"), list):
+                return 404, {"error": "not_found"}
+            note = body.get("note", "") if isinstance(body, dict) else ""
+            event = {
+                "id": "FAKE-" + uuid.uuid4().hex[:10].upper(),
+                "shipment_id": identifier,
+                "kind": "note",
+                "description": str(note)[:120],
+                "time": stamp(),
+            }
+            events["items"].insert(0, event)
+            if "total" in events:
+                events["total"] = len(events["items"])
+            self._write(db, sid, events_path, events)
+            if isinstance(response, dict):
+                response.update({"shipment_id": identifier, "note": event["description"]})
+            return 200, response
+        return 405, {"error": "method_not_allowed"}
+
+    def handle(self, method, path, sid, body):
+        entry, variables = self._find(method, path)
+        if entry is None:
+            return 404, {"error": "not_found"}
+        schema = entry.get("response_schema")
+        if not schema:
+            return 404, {"error": "not_found"}
+        with self.lock, self._db() as db:
+            if method == "POST" and entry.get("mock_action"):
+                result = self._apply_action(db, sid, path, entry, variables, body)
+                db.commit()
+                return result
+            if method == "GET":
+                previous = self._read(db, sid, path)
+                if previous is not None:
+                    return 200, previous
+                value = generate(schema, sid + path)
+                for key, identifier in variables.items():
+                    if isinstance(value, dict) and key in value:
+                        value[key] = identifier
+                self._write(db, sid, path, value)
+                if isinstance(value, dict) and isinstance(value.get("items"), list):
+                    for item in value["items"]:
+                        if isinstance(item, dict) and item.get("id"):
+                            detail = path.rstrip("/") + "/" + str(item["id"])
+                            self._write(db, sid, detail, item)
+                db.commit()
+                return 200, value
+            if method == "POST":
+                value = generate(schema, sid + path + "/created")
+                if isinstance(value, dict):
+                    value["id"] = "FAKE-" + uuid.uuid4().hex[:10].upper()
+                    if isinstance(body, dict):
+                        for key, item in body.items():
+                            if key in value and key not in ("id", "session_id", "canary_id") and isinstance(item, (str, int, float, bool)):
+                                value[key] = str(item)[:120] if isinstance(item, str) else item
+                    collection = self._read(db, sid, path)
+                    if isinstance(collection, dict) and isinstance(collection.get("items"), list):
+                        collection["items"].insert(0, value)
+                        self._write(db, sid, path, collection)
+                    self._write(db, sid, path.rstrip("/") + "/" + str(value["id"]), value)
+                db.commit()
+                return 201, value
+            if method in ("PUT", "PATCH"):
+                value = self._read(db, sid, path) or generate(schema, sid + path)
+                if isinstance(value, dict) and isinstance(body, dict):
+                    for key, item in body.items():
+                        if key in value and isinstance(item, (str, int, float, bool)):
+                            value[key] = str(item)[:120] if isinstance(item, str) else item
+                self._write(db, sid, path, value)
+                db.commit()
+                return 200, value
+            if method == "DELETE":
+                db.execute("DELETE FROM mock_state WHERE sid=? AND path=?", (sid, path))
+                db.commit()
+                return 200, generate(schema, sid + path)
+        return 405, {"error": "method_not_allowed"}
+
+
+class MirrorServer(ThreadingHTTPServer):
+    def __init__(self, address, mirror_dir):
+        self.mirror_dir = Path(mirror_dir).resolve()
+        self.site_dir = self.mirror_dir / "site"
+        self.fake_api = FakeAPI(
+            self.mirror_dir / "manifest.json",
+            self.mirror_dir / "state" / "mock.sqlite3",
+        )
+        super().__init__(address, MirrorHandler)
+
+
+class MirrorHandler(BaseHTTPRequestHandler):
+    server_version = "MirrorRuntime/0.1"
+
+    def log_message(self, fmt, *args):
+        # Do not log request bodies or credentials to stdout.
+        pass
+
+    def _sid(self):
+        cookie = SimpleCookie()
+        try:
+            cookie.load(self.headers.get("Cookie", ""))
+            value = cookie["mirror_sid"].value if "mirror_sid" in cookie else ""
+        except Exception:
+            value = ""
+        if re.fullmatch(r"[0-9a-f]{32}", value):
+            return value, False
+        return uuid.uuid4().hex, True
+
+    def _send(self, status, payload, content_type, cookie=None):
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy", CSP)
+        if cookie:
+            self.send_header("Set-Cookie",
+                             f"mirror_sid={cookie}; Path=/; HttpOnly; SameSite=Lax")
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def _request(self):
+        sid, new = self._sid()
+        raw_path = urlparse(self.path).path
+        path = unquote(raw_path)
+        if ".." in Path(path).parts or "\x00" in path:
+            return self._send(400, b"Bad request", "text/plain", sid if new else None)
+        if path.startswith("/api/") or path == "/graphql":
+            body = None
+            if self.command in ("POST", "PUT", "PATCH"):
+                try:
+                    size = int(self.headers.get("Content-Length", "0"))
+                    if size > 65536 or size < 0:
+                        raise ValueError
+                    raw = self.rfile.read(size)
+                    body = json.loads(raw) if raw else None
+                except (ValueError, json.JSONDecodeError):
+                    return self._send(400, b'{"error":"invalid_json"}',
+                                      "application/json", sid if new else None)
+            status, result = self.server.fake_api.handle(self.command, path, sid, body)
+            payload = json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode()
+            return self._send(status, payload, "application/json; charset=utf-8",
+                              sid if new else None)
+        if self.command != "GET":
+            return self._send(405, b"Method not allowed", "text/plain", sid if new else None)
+        relative = Path(path.lstrip("/"))
+        if not relative.parts:
+            relative = Path("index.html")
+        candidate = (self.server.site_dir / relative).resolve()
+        if candidate.is_dir():
+            candidate = candidate / "index.html"
+        if not candidate.is_relative_to(self.server.site_dir):
+            return self._send(400, b"Bad request", "text/plain", sid if new else None)
+        if not candidate.is_file():
+            if not relative.suffix:
+                candidate = self.server.site_dir / "index.html"
+            if not candidate.is_file():
+                return self._send(404, b"Not found", "text/plain", sid if new else None)
+        data = candidate.read_bytes()
+        mime = mimetypes.guess_type(candidate.name)[0] or "application/octet-stream"
+        if mime.startswith(("text/", "application/javascript", "image/svg+xml")):
+            mime += "; charset=utf-8"
+        return self._send(200, data, mime, sid if new else None)
+
+    def do_GET(self):
+        self._request()
+
+    def do_POST(self):
+        self._request()
+
+    def do_PUT(self):
+        self._request()
+
+    def do_PATCH(self):
+        self._request()
+
+    def do_DELETE(self):
+        self._request()
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Serve an offline synthetic website mirror")
+    parser.add_argument("--mirror", required=True)
+    parser.add_argument("--port", type=int, default=18767)
+    parser.add_argument("--host", default="127.0.0.1")
+    args = parser.parse_args()
+    server = MirrorServer((args.host, args.port), args.mirror)
+    print(f"Mirror listening on {args.host}:{server.server_port}", flush=True)
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

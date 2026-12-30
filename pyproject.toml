@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "anti-artex"
+version = "0.1.0"
+description = "Synthetic website mirror and defensive decoy research prototype"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+yaml = ["PyYAML>=6"]
+browser = ["playwright>=1.65,<2"]
+
+[project.scripts]
+anti-artex-mirror-build = "anti_artex.mirror_builder:main"
+anti-artex-mirror-serve = "anti_artex.mirror_server:main"
+anti-artex-observe = "anti_artex.browser_inventory:main"
+
+[tool.setuptools.packages.find]
+include = ["anti_artex*"]
