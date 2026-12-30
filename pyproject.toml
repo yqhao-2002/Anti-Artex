@@ -17,6 +17,7 @@ browser = ["playwright>=1.65,<2"]
 anti-artex-mirror-build = "anti_artex.mirror_builder:main"
 anti-artex-mirror-serve = "anti_artex.mirror_server:main"
 anti-artex-observe = "anti_artex.browser_inventory:main"
+anti-artex-gateway = "anti_artex.gateway:main"
 
 [tool.setuptools.packages.find]
 include = ["anti_artex*"]

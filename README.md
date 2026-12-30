@@ -66,12 +66,13 @@ manifest.json 的 coverage 会列出发现数量和缺失响应结构。接口�
 整体模块边界与分阶段接入方式见 [项目骨架](docs/ARCHITECTURE.md)。
 
 - anti_artex/mirror_builder.py：离线页面捕获与多来源接口清单。
-- anti_artex/mirror_server.py：静态资源、合成响应与隔离状态。
+- anti_artex/mirror_server.py：静态资源、合成响应、虚构附件与隔离状态。
+- anti_artex/gateway.py：诱饵命中后的本机会话分流与审计参考实现。
 - anti_artex/runtime.py：岚港云样例的诱饵会话、受约束的模型选择和审计。
 - examples/lanport/：虚构网站与仅含结构的 OpenAPI 契约。
 - tests/：接口发现、数据脱敏、状态和失败关闭测试。
 
-下一阶段将增加更多后端框架解析器、由 coding agent 在构建沙箱里补全假接口的工作流，以及同域会话网关。当前代码**没有**自动复刻任意复杂网站的保证，也**没有**可靠地认定访问者就是 ARTEX 的能力。
+容器样例与入口适配要求见 [最小侵入部署](docs/DEPLOYMENT.md)。下一阶段将增加更多后端框架解析器、由 coding agent 在构建沙箱里补全假接口的工作流，以及生产入口适配。当前代码**没有**自动复刻任意复杂网站的保证，也**没有**可靠地认定访问者就是 ARTEX 的能力。
 
 运行测试：
 

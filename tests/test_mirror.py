@@ -108,7 +108,7 @@ class MirrorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             mirror = Path(folder) / "mirror"
             result = build(args(mirror))
-            self.assertEqual(result["coverage"]["response_schema_known"], 11)
+            self.assertEqual(result["coverage"]["response_schema_known"], 13)
             self.assertEqual(
                 sorted(x.name for x in (mirror / "site").iterdir()),
                 ["app.js", "index.html"],

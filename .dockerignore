@@ -1,0 +1,10 @@
+.git
+.venv
+work
+**/__pycache__
+**/*.pyc
+**/state
+**/*.sqlite3
+**/*.db
+**/*.log
+**/*.pid

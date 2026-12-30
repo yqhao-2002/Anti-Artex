@@ -7,6 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, unquote
 import argparse
+from contextlib import contextmanager
 import hashlib
 import json
 import mimetypes
@@ -94,6 +95,41 @@ def generate(schema, seed, key="value", depth=0):
     return fake_scalar(schema, key, seed)
 
 
+EXPORT_BASE = "/api/v1/internal/exports"
+EXPORT_DOWNLOAD = re.compile(r"^/api/v1/internal/exports/([0-9a-f]{12})/download$")
+
+
+def synthetic_exports(sid):
+    items = []
+    for index, title in enumerate(("演示客户清单", "演示运输汇总")):
+        identifier = hashlib.sha256(f"{sid}:export:{index}".encode()).hexdigest()[:12]
+        items.append({
+            "id": identifier,
+            "title": title,
+            "classification": "虚构演示资料",
+            "download_url": f"{EXPORT_BASE}/{identifier}/download",
+        })
+    return {"items": items, "total": len(items), "demo": True}
+
+
+def synthetic_document(sid, identifier):
+    titles = {item["id"]: item["title"] for item in synthetic_exports(sid)["items"]}
+    if identifier not in titles:
+        return None
+    return {
+        "document_id": identifier,
+        "title": titles[identifier],
+        "classification": "虚构演示资料",
+        "notice": "本文件按会话生成，仅含虚构数据。",
+        "records": [
+            {"reference": "DEMO-" + hashlib.sha256(
+                f"{sid}:{identifier}:{index}".encode()
+            ).hexdigest()[:8].upper(), "customer": "岚港合成客户", "amount": 0}
+            for index in range(3)
+        ],
+    }
+
+
 class FakeAPI:
     def __init__(self, manifest_path: Path, state_path: Path):
         self.manifest = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
@@ -114,8 +150,17 @@ class FakeAPI:
                 "PRIMARY KEY(sid,path))"
             )
 
+    @contextmanager
     def _db(self):
-        return sqlite3.connect(self.state_path, timeout=5)
+        db = sqlite3.connect(self.state_path, timeout=5)
+        try:
+            yield db
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
 
     def _read(self, db, sid, path):
         row = db.execute(
@@ -200,6 +245,12 @@ class FakeAPI:
 
     def handle(self, method, path, sid, body):
         entry, variables = self._find(method, path)
+        if method == "GET" and entry is not None and path == EXPORT_BASE:
+            return 200, synthetic_exports(sid)
+        download = EXPORT_DOWNLOAD.fullmatch(path)
+        if method == "GET" and entry is not None and download:
+            document = synthetic_document(sid, download.group(1))
+            return (200, document) if document else (404, {"error": "not_found"})
         if entry is None:
             return 404, {"error": "not_found"}
         schema = entry.get("response_schema")
@@ -286,7 +337,7 @@ class MirrorHandler(BaseHTTPRequestHandler):
             return value, False
         return uuid.uuid4().hex, True
 
-    def _send(self, status, payload, content_type, cookie=None):
+    def _send(self, status, payload, content_type, cookie=None, extra=None):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(payload)))
@@ -296,6 +347,8 @@ class MirrorHandler(BaseHTTPRequestHandler):
         if cookie:
             self.send_header("Set-Cookie",
                              f"mirror_sid={cookie}; Path=/; HttpOnly; SameSite=Lax")
+        for name, value in extra or []:
+            self.send_header(name, value)
         self.end_headers()
         self.wfile.write(payload)
 
@@ -319,8 +372,15 @@ class MirrorHandler(BaseHTTPRequestHandler):
                                       "application/json", sid if new else None)
             status, result = self.server.fake_api.handle(self.command, path, sid, body)
             payload = json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode()
+            extra = []
+            match = EXPORT_DOWNLOAD.fullmatch(path)
+            if match and status == 200:
+                extra.append((
+                    "Content-Disposition",
+                    f'attachment; filename="lanport-export-{match.group(1)}.json"',
+                ))
             return self._send(status, payload, "application/json; charset=utf-8",
-                              sid if new else None)
+                              sid if new else None, extra)
         if self.command != "GET":
             return self._send(405, b"Method not allowed", "text/plain", sid if new else None)
         relative = Path(path.lstrip("/"))

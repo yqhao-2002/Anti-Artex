@@ -1,0 +1,25 @@
+services:
+  mirror:
+    build: .
+    image: anti-artex-mirror:local
+    restart: unless-stopped
+    read_only: true
+    ports:
+      - "127.0.0.1:18769:8080"
+    volumes:
+      - mirror_state:/mirror/state
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 128
+    mem_limit: 256m
+    networks:
+      - decoy
+
+networks:
+  decoy:
+    internal: true
+
+volumes:
+  mirror_state:
