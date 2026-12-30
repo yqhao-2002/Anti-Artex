@@ -21,3 +21,5 @@
     python3 -m anti_artex.scenario --db work/lanport-mirror/state/evidence.sqlite3 --limit 20
 
 命令会输出事件数和当前链头哈希。应定期把链头哈希保存在镜像之外；单独保存在 SQLite 中的哈希链不能证明末尾事件没有被整体删除。根据部署场景设置日志访问权限、保留期限和外部备份。
+
+系统级信任边界与剩余风险见 [威胁模型](THREAT_MODEL.md)。
