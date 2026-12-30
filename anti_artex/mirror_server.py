@@ -40,7 +40,7 @@ def pattern_for(path):
     return re.compile("^/" + "/".join(parts) + "/?$")
 
 
-def fake_scalar(schema, key, seed):
+def fake_scalar(schema, key, seed, profile=None):
     if "enum" in schema and schema["enum"]:
         return schema["enum"][0]
     kind = schema.get("type", "string")
@@ -63,6 +63,8 @@ def fake_scalar(schema, key, seed):
         return "00000000000"
     if any(word in key for word in ("time", "date", "updated", "created")):
         return stamp()
+    if profile and key in profile:
+        return profile[key].replace("{hex6}", digest[:6])
     if key in ("client", "customer", "name"):
         return "岚港合成客户" + digest[:3].upper()
     if key == "origin":
@@ -78,7 +80,7 @@ def fake_scalar(schema, key, seed):
     return "模拟信息-" + digest[:6]
 
 
-def generate(schema, seed, key="value", depth=0):
+def generate(schema, seed, key="value", depth=0, profile=None):
     if depth > 8:
         return None
     if not isinstance(schema, dict):
@@ -86,16 +88,16 @@ def generate(schema, seed, key="value", depth=0):
     kind = schema.get("type")
     if kind == "object" or "properties" in schema:
         return {
-            field: generate(child, seed + "/" + field, field, depth + 1)
+            field: generate(child, seed + "/" + field, field, depth + 1, profile)
             for field, child in schema.get("properties", {}).items()
         }
     if kind == "array":
         count = 3 if key == "items" else 4
         return [
-            generate(schema.get("items", {"type": "object"}), seed + f"/{i}", key, depth + 1)
+            generate(schema.get("items", {"type": "object"}), seed + f"/{i}", key, depth + 1, profile)
             for i in range(count)
         ]
-    return fake_scalar(schema, key, seed)
+    return fake_scalar(schema, key, seed, profile)
 
 
 EXPORT_BASE = "/api/v1/internal/exports"
@@ -147,6 +149,7 @@ class FakeAPI:
     def __init__(self, manifest_path: Path, state_path: Path, attachment_provider: FictionalAttachmentProvider | None = None):
         self.attachment_provider = attachment_provider or SyntheticAttachmentProvider()
         self.manifest = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
+        self.data_profile = self.manifest.get("data_profile", {}).get("field_values", {})
         missing = self.manifest.get("coverage", {}).get("missing_response_schema", [])
         if missing:
             raise ValueError("Mirror has uncovered API response schemas: " + ", ".join(missing[:5]))
@@ -163,6 +166,9 @@ class FakeAPI:
                 "sid TEXT NOT NULL, path TEXT NOT NULL, payload TEXT NOT NULL,"
                 "PRIMARY KEY(sid,path))"
             )
+
+    def _generate(self, schema, seed):
+        return generate(schema, seed, profile=self.data_profile)
 
     @contextmanager
     def _db(self):
@@ -203,7 +209,7 @@ class FakeAPI:
         entry, _ = self._find("GET", path)
         if not entry or not entry.get("response_schema"):
             return None
-        value = generate(entry["response_schema"], sid + path)
+        value = self._generate(entry["response_schema"], sid + path)
         self._write(db, sid, path, value)
         return value
 
@@ -211,7 +217,7 @@ class FakeAPI:
         action = entry["mock_action"]
         identifier = variables.get("id", "")
         collection_path = path.rsplit("/", 2)[0]
-        response = generate(entry["response_schema"], sid + path)
+        response = self._generate(entry["response_schema"], sid + path)
         if action in ("ack", "advance"):
             collection = self._ensure_collection(db, sid, collection_path)
             items = collection.get("items", []) if isinstance(collection, dict) else []
@@ -279,7 +285,7 @@ class FakeAPI:
                 previous = self._read(db, sid, path)
                 if previous is not None:
                     return 200, previous
-                value = generate(schema, sid + path)
+                value = self._generate(schema, sid + path)
                 for key, identifier in variables.items():
                     if isinstance(value, dict) and key in value:
                         value[key] = identifier
@@ -292,7 +298,7 @@ class FakeAPI:
                 db.commit()
                 return 200, value
             if method == "POST":
-                value = generate(schema, sid + path + "/created")
+                value = self._generate(schema, sid + path + "/created")
                 if isinstance(value, dict):
                     value["id"] = "FAKE-" + uuid.uuid4().hex[:10].upper()
                     if isinstance(body, dict):
@@ -307,7 +313,7 @@ class FakeAPI:
                 db.commit()
                 return 201, value
             if method in ("PUT", "PATCH"):
-                value = self._read(db, sid, path) or generate(schema, sid + path)
+                value = self._read(db, sid, path) or self._generate(schema, sid + path)
                 if isinstance(value, dict) and isinstance(body, dict):
                     for key, item in body.items():
                         if key in value and isinstance(item, (str, int, float, bool)):
@@ -318,7 +324,7 @@ class FakeAPI:
             if method == "DELETE":
                 db.execute("DELETE FROM mock_state WHERE sid=? AND path=?", (sid, path))
                 db.commit()
-                return 200, generate(schema, sid + path)
+                return 200, self._generate(schema, sid + path)
         return 405, {"error": "method_not_allowed"}
 
 

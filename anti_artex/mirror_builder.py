@@ -60,11 +60,30 @@ def schema_from_value(value):
     return {"type": "string"}
 
 
+def schema_shape(schema, depth=0):
+    """Keep only field names and types from a request schema."""
+    if not isinstance(schema, dict) or depth > 8:
+        return {}
+    result = {}
+    if isinstance(schema.get("type"), str):
+        result["type"] = schema["type"]
+    if isinstance(schema.get("properties"), dict):
+        result["properties"] = {
+            str(key): schema_shape(value, depth + 1)
+            for key, value in list(schema["properties"].items())[:80]
+        }
+    if isinstance(schema.get("items"), dict):
+        result["items"] = schema_shape(schema["items"], depth + 1)
+    return result
+
+
 def normalize_path(raw: str) -> str:
     path = urlparse(raw).path or "/"
     path = re.sub(r"\$" + r"\{[^}]+\}", "{id}", path)
     path = re.sub(r"/[0-9a-f]{8}-[0-9a-f-]{20,}", "/{id}", path, flags=re.I)
     path = re.sub(r"/(?:LG|R)-[A-Za-z0-9-]{6,}", "/{id}", path)
+    path = re.sub(r"/[0-9a-fA-F]{8}-[0-9a-fA-F-]{20,}(?=/|$)", "/{id}", path)
+    path = re.sub(r"/[0-9a-fA-F]{12,}(?=/|$)", "/{id}", path)
     path = re.sub(r"/\d{3,}(?=/|$)", "/{id}", path)
     return path.rstrip("/") or "/"
 
@@ -186,6 +205,31 @@ class Inventory:
                         schema = resolve_ref(media.get("schema", {}), doc)
                         break
                 self.add(method, route, "openapi", schema, operation.get("x-mirror"))
+                entry = self.endpoints.get((method.upper(), normalize_path(route)))
+                if entry is not None and isinstance(operation, dict):
+                    operation_id = operation.get("operationId")
+                    if isinstance(operation_id, str):
+                        entry["operation_id"] = operation_id[:100]
+                    tags = operation.get("tags", [])
+                    if isinstance(tags, list):
+                        entry["tags"] = [tag[:60] for tag in tags[:10]
+                                         if isinstance(tag, str)]
+                    entry["requires_auth"] = bool(
+                        operation.get("security", doc.get("security", []))
+                    )
+                    entry["auth_error_statuses"] = sorted(
+                        str(status) for status in responses
+                        if str(status) in ("401", "403")
+                    )
+                    body = operation.get("requestBody", {})
+                    if isinstance(body, dict):
+                        content = body.get("content")
+                        media = content.get("application/json", {}) if isinstance(content, dict) else {}
+                        if isinstance(media, dict):
+                            request_schema = resolve_ref(media.get("schema", {}), doc)
+                            shape = schema_shape(request_schema)
+                            if shape:
+                                entry["request_schema"] = shape
 
     def from_browser_inventory(self, path: Path):
         doc = json.loads(path.read_text(encoding="utf-8"))
@@ -215,6 +259,10 @@ class Inventory:
 
     def from_frontend(self, root: Path):
         call = re.compile(r"\b(?:api|fetch)\(\s*['\"](/api/[^'\"]+)['\"]")
+        verb_call = re.compile(
+            r"\b(?:axios|client|http)\.(get|post|put|patch|delete)\("
+            r"\s*['\"](/api/[^'\"]+)['\"]", re.I,
+        )
         html_method = re.compile(
             r'<span[^>]*class=["\']method["\'][^>]*>\s*(GET|POST|PUT|PATCH|DELETE)'
             r'\s*</span>\s*<code>\s*(/api/[^<]+)</code>', re.I
@@ -239,6 +287,8 @@ class Inventory:
                             route += "".join(re.findall(r'\+\s*["\'](/[^"\']+)["\']', tail))
                         method = "POST" if re.search(r"\bmethod\s*:\s*['\"]POST", tail, re.I) else "GET"
                         self.add(method, route, "frontend_call")
+                    for match in verb_call.finditer(line):
+                        self.add(match.group(1), match.group(2), "frontend_call")
             else:
                 for match in html_method.finditer(text):
                     self.add(match.group(1), match.group(2), "html_documentation")
