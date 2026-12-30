@@ -1,0 +1,24 @@
+{
+  "format_version": 1,
+  "site_id": "eventhouse",
+  "source_dir": ".",
+  "openapi": "openapi.json",
+  "canary_paths": [
+    "/api/v1/internal/exports"
+  ],
+  "required_routes": [
+    {
+      "method": "GET",
+      "path": "/api/v1/events"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/reservations"
+    }
+  ],
+  "fake_data": {
+    "mode": "schema_generated",
+    "unknown_api_status": 404,
+    "session_state": "isolated"
+  }
+}

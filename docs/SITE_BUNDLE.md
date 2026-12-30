@@ -10,7 +10,7 @@
     python3 -m anti_artex.site_bundle validate --bundle work/lanport-bundle
     docker compose up --build -d
 
-每次构建使用新目录；已存在的输出目录不会被覆盖。包包括 site/、manifest.json、coverage.json、build_plan.json 和 bundle.json。bundle.json 记录站点 ID、构建 ID、诱饵路径及文件 SHA-256。校验可发现包文件的意外改动；它不是数字签名，不能证明构建者身份。
+每次构建使用新目录；已存在的输出目录不会被覆盖。包包括 site/、manifest.json、coverage.json、build_plan.json 和 bundle.json；启用 --construct-ai 时另有 construction_report.json。bundle.json 记录站点 ID、构建 ID、诱饵路径及文件 SHA-256。校验可发现包文件的意外改动；它不是数字签名，不能证明构建者身份。
 
 Dockerfile 只装通用运行器。compose.yaml 用 ANTI_ARTEX_BUNDLE_DIR 指向包目录，默认使用 work/lanport-bundle；挂载为只读 /bundle，独立可写状态卷是 /state。镜像启动时再次校验包，缺失结构或资源摘要不符就拒绝启动。远端当前 Docker daemon 不可用，容器实际启动仍待在有 Docker 的环境验收。
 
@@ -34,4 +34,4 @@ examples/lanport/site.json 是可复制的 v1 样例：
 
 自动化测试用岚港云和第二套临时虚构站点构建两个不同镜像包，同一 MirrorServer 能分别服务假 API；还检查缺失结构时不发布、未知诱饵或必需接口被拒绝、文件篡改时启动失败以及状态目录与只读包分离。
 
-可选的构建时 AI 与敏感接口排序见 [Build Plan](BUILD_PLAN.md)。
+可选的构建时 AI 与敏感接口排序见 [Build Plan](BUILD_PLAN.md)；站点文件构造见 [Coding Agent 构造](SITE_AGENT.md)。

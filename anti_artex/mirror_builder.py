@@ -276,16 +276,24 @@ class Inventory:
                 continue
             text = file.read_text(encoding="utf-8", errors="replace")
             if file.suffix.lower() == ".js":
-                for line in text.splitlines():
+                lines = text.splitlines()
+                for line_index, line in enumerate(lines):
+                    window = "\n".join(lines[line_index:line_index + 5])
                     matches = list(call.finditer(line))
                     for index, match in enumerate(matches):
-                        tail = line[match.end():matches[index + 1].start()] if index + 1 < len(matches) else line[match.end():]
+                        next_call = call.search(window, match.end())
+                        end = next_call.start() if next_call else min(len(window), match.end() + 600)
+                        tail = window[match.end():end]
                         route = match.group(1)
                         if tail.lstrip().startswith("+"):
                             if route.endswith("/"):
                                 route += "{id}"
                             route += "".join(re.findall(r'\+\s*["\'](/[^"\']+)["\']', tail))
-                        method = "POST" if re.search(r"\bmethod\s*:\s*['\"]POST", tail, re.I) else "GET"
+                        verb = re.search(
+                            r"\bmethod\s*:\s*['\"](GET|POST|PUT|PATCH|DELETE)['\"]",
+                            tail, re.I,
+                        )
+                        method = verb.group(1).upper() if verb else "GET"
                         self.add(method, route, "frontend_call")
                     for match in verb_call.finditer(line):
                         self.add(match.group(1), match.group(2), "frontend_call")

@@ -1,0 +1,1 @@
+fetch('/api/v1/events').then(r=>r.json()).then(data=>{const root=document.getElementById('event-list');for(const item of data.items||[]){const card=document.createElement('article');const title=document.createElement('h2');title.textContent=item.title;const venue=document.createElement('p');venue.textContent=item.venue;card.append(title,venue);root.append(card)}});

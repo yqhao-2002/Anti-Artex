@@ -13,6 +13,7 @@ from types import SimpleNamespace
 
 from .mirror_builder import build
 from .build_plan import AnthropicBuildAgent, BuildAgent, create_build_plan, frontend_control_fields
+from .site_agent import AnthropicSiteCodingAgent, SiteCodingAgent, construct_site
 
 EXPORT_BASE = "/api/v1/internal/exports"
 EXPORT_DOWNLOAD = EXPORT_BASE + "/{id}/download"
@@ -153,6 +154,8 @@ def _hashes(bundle: Path) -> dict[str, str]:
     files = [bundle / "manifest.json", bundle / "coverage.json"]
     if (bundle / "build_plan.json").exists():
         files.append(bundle / "build_plan.json")
+    if (bundle / "construction_report.json").exists():
+        files.append(bundle / "construction_report.json")
     files.extend(sorted((bundle / "site").rglob("*")))
     result = {}
     for path in files:
@@ -194,6 +197,10 @@ def validate_bundle(bundle: Path) -> dict:
         if (plan.get("format_version") != 1 or plan.get("site_id") != meta["site_id"]
                 or plan.get("data_profile") != manifest.get("data_profile")):
             raise ValueError("Build plan does not match bundle")
+    if meta.get("site_agent_status") in ("applied", "no_changes"):
+        report = _json(bundle / "construction_report.json")
+        if report.get("format_version") != 1 or report.get("unknown_frontend_routes") != 0:
+            raise ValueError("Site construction report is invalid")
     digest = hashlib.sha256(
         json.dumps(expected, sort_keys=True, separators=(",", ":")).encode()
     ).hexdigest()[:16]
@@ -203,7 +210,8 @@ def validate_bundle(bundle: Path) -> dict:
 
 
 def build_bundle(config: Path, output: Path,
-                 agent: BuildAgent | None = None) -> dict:
+                 agent: BuildAgent | None = None,
+                 site_agent: SiteCodingAgent | None = None) -> dict:
     spec = load_spec(config)
     output = Path(output).resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -220,6 +228,30 @@ def build_bundle(config: Path, output: Path,
         )
         manifest = build(args)
         _builtin_routes(manifest)
+        construction = None
+        if site_agent is not None:
+            feedback = []
+            for attempt in range(3):
+                candidate = staging / f".site-agent-attempt-{attempt}"
+                shutil.copytree(staging / "site", candidate)
+                try:
+                    construction = construct_site(
+                        candidate, manifest, site_agent, feedback,
+                    )
+                except ValueError as exc:
+                    feedback.append(str(exc)[:240])
+                    shutil.rmtree(candidate)
+                    if attempt == 2:
+                        raise
+                    continue
+                shutil.rmtree(staging / "site")
+                candidate.rename(staging / "site")
+                construction["attempts"] = attempt + 1
+                break
+            (staging / "construction_report.json").write_text(
+                json.dumps(construction, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
         _check_routes(spec, manifest)
         plan = create_build_plan(
             manifest, spec["site_id"], agent,
@@ -249,6 +281,7 @@ def build_bundle(config: Path, output: Path,
             "canary_paths": spec["canary_paths"],
             "fake_data": spec["fake_data"], "artifact_sha256": hashes,
             "build_plan_version": 1, "agent_status": plan["agent_status"],
+            "site_agent_status": construction["status"] if construction else "disabled",
         }
         (staging / "bundle.json").write_text(
             json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8"
@@ -268,17 +301,24 @@ def main() -> None:
     maker.add_argument("--config", required=True)
     maker.add_argument("--output", required=True)
     maker.add_argument("--ai", action="store_true",
-                       help="Use a configured build-time coding agent")
+                       help="Use a configured model for Build Plan")
+    maker.add_argument("--construct-ai", action="store_true",
+                       help="Let a coding agent edit the isolated static mirror")
     checker = commands.add_parser("validate")
     checker.add_argument("--bundle", required=True)
     args = parser.parse_args()
     if args.command == "build":
         agent = AnthropicBuildAgent.from_env() if args.ai else None
-        if args.ai and agent is None:
-            parser.error("--ai requires ANTI_ARTEX_BUILD_MODEL_BASE_URL/TOKEN/NAME")
-        meta = build_bundle(Path(args.config), Path(args.output), agent=agent)
+        site_agent = AnthropicSiteCodingAgent.from_env() if args.construct_ai else None
+        if (args.ai and agent is None) or (args.construct_ai and site_agent is None):
+            parser.error("AI build requires ANTI_ARTEX_BUILD_MODEL_BASE_URL/TOKEN/NAME")
+        meta = build_bundle(
+            Path(args.config), Path(args.output),
+            agent=agent, site_agent=site_agent,
+        )
         print(json.dumps({"site_id": meta["site_id"], "build_id": meta["build_id"],
                           "agent_status": meta["agent_status"],
+                          "site_agent_status": meta["site_agent_status"],
                           "output": str(Path(args.output).resolve())}, ensure_ascii=False))
     else:
         meta = validate_bundle(Path(args.bundle))

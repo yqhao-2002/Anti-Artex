@@ -10,6 +10,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Protocol
 
+from .model_config import generation_options
 from .scenario import AnthropicChoiceClient
 
 CATEGORIES = {
@@ -165,7 +166,7 @@ class AnthropicBuildAgent:
             "Context: " + json.dumps(context, ensure_ascii=False, separators=(",", ":"))
         )
         payload = {
-            "model": self.model, "max_tokens": 4096,
+            "model": self.model, **generation_options(4096),
             "messages": [{"role": "user", "content": prompt}],
         }
         request = urllib.request.Request(
@@ -180,7 +181,7 @@ class AnthropicBuildAgent:
             urllib.request.build_opener(urllib.request.ProxyHandler({}))
             if self.transport.private_http else urllib.request.build_opener()
         )
-        with opener.open(request, timeout=20) as response:
+        with opener.open(request, timeout=120) as response:
             result = json.load(response)
         text = "".join(item.get("text", "") for item in result.get("content", [])
                        if isinstance(item, dict) and item.get("type") == "text")[:30000]
