@@ -514,7 +514,8 @@
               }
             }
           }
-        }
+        },
+        "summary": "列出按镜像会话生成的虚构资料"
       }
     },
     "/api/v1/internal/exports/{id}/download": {
@@ -560,7 +561,8 @@
               }
             }
           }
-        }
+        },
+        "summary": "下载仅含虚构 JSON 数据的会话资料"
       }
     }
   }

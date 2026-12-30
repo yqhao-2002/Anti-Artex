@@ -70,3 +70,12 @@ class ScenarioDirector(Protocol):
 
 class EvidenceSink(Protocol):
     def record(self, event: EvidenceEvent) -> None: ...
+
+class FictionalAttachmentProvider(Protocol):
+    """Return JSON-safe fictional material for one isolated mirror session."""
+
+    def catalog(self, session_id: str) -> Mapping[str, object]: ...
+
+    def document(
+        self, session_id: str, document_id: str
+    ) -> Mapping[str, object] | None: ...

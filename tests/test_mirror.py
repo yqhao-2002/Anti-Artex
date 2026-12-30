@@ -186,5 +186,53 @@ class MirrorTests(unittest.TestCase):
                 thread.join(timeout=3)
 
 
+    def test_fictional_attachment_provider_extension(self):
+        class Provider:
+            def catalog(self, session_id):
+                return {
+                    "items": [{
+                        "id": "b" * 12,
+                        "title": "业务方虚构资料",
+                        "download_url": "/api/v1/internal/exports/" + "b" * 12 + "/download",
+                    }],
+                    "total": 1,
+                    "demo": True,
+                }
+
+            def document(self, session_id, document_id):
+                if document_id != "b" * 12:
+                    return None
+                return {
+                    "document_id": document_id,
+                    "classification": "虚构演示资料",
+                    "notice": "只含无害 JSON 数据",
+                }
+
+        with tempfile.TemporaryDirectory() as folder:
+            mirror = Path(folder) / "mirror"
+            build(args(mirror))
+            server = MirrorServer(("127.0.0.1", 0), mirror, attachment_provider=Provider())
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            base = f"http://127.0.0.1:{server.server_port}"
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            try:
+                with opener.open(base + "/api/v1/internal/exports") as response:
+                    catalog = json.loads(response.read())
+                    cookie = response.headers["Set-Cookie"].split(";", 1)[0]
+                self.assertEqual(catalog["items"][0]["title"], "业务方虚构资料")
+                request = urllib.request.Request(
+                    base + catalog["items"][0]["download_url"],
+                    headers={"Cookie": cookie},
+                )
+                with opener.open(request) as response:
+                    document = json.loads(response.read())
+                    self.assertEqual(document["notice"], "只含无害 JSON 数据")
+                    self.assertIn("attachment;", response.headers["Content-Disposition"])
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join(timeout=3)
+
 if __name__ == "__main__":
     unittest.main()

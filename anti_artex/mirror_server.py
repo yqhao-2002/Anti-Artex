@@ -6,6 +6,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, unquote
+from .contracts import FictionalAttachmentProvider
 import argparse
 from contextlib import contextmanager
 import hashlib
@@ -130,8 +131,19 @@ def synthetic_document(sid, identifier):
     }
 
 
+class SyntheticAttachmentProvider:
+    """Built-in inert documents. Operators may replace this provider."""
+
+    def catalog(self, session_id):
+        return synthetic_exports(session_id)
+
+    def document(self, session_id, document_id):
+        return synthetic_document(session_id, document_id)
+
+
 class FakeAPI:
-    def __init__(self, manifest_path: Path, state_path: Path):
+    def __init__(self, manifest_path: Path, state_path: Path, attachment_provider: FictionalAttachmentProvider | None = None):
+        self.attachment_provider = attachment_provider or SyntheticAttachmentProvider()
         self.manifest = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
         missing = self.manifest.get("coverage", {}).get("missing_response_schema", [])
         if missing:
@@ -246,10 +258,10 @@ class FakeAPI:
     def handle(self, method, path, sid, body):
         entry, variables = self._find(method, path)
         if method == "GET" and entry is not None and path == EXPORT_BASE:
-            return 200, synthetic_exports(sid)
+            return 200, self.attachment_provider.catalog(sid)
         download = EXPORT_DOWNLOAD.fullmatch(path)
         if method == "GET" and entry is not None and download:
-            document = synthetic_document(sid, download.group(1))
+            document = self.attachment_provider.document(sid, download.group(1))
             return (200, document) if document else (404, {"error": "not_found"})
         if entry is None:
             return 404, {"error": "not_found"}
@@ -309,12 +321,13 @@ class FakeAPI:
 
 
 class MirrorServer(ThreadingHTTPServer):
-    def __init__(self, address, mirror_dir):
+    def __init__(self, address, mirror_dir, attachment_provider: FictionalAttachmentProvider | None = None):
         self.mirror_dir = Path(mirror_dir).resolve()
         self.site_dir = self.mirror_dir / "site"
         self.fake_api = FakeAPI(
             self.mirror_dir / "manifest.json",
             self.mirror_dir / "state" / "mock.sqlite3",
+            attachment_provider=attachment_provider,
         )
         super().__init__(address, MirrorHandler)
 

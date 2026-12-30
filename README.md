@@ -78,4 +78,6 @@ manifest.json 的 coverage 会列出发现数量和缺失响应结构。接口�
 
     python3 -m unittest discover -s tests -v
 
+附件边界与业务方扩展接口见 [附件接口与边界](docs/ATTACHMENTS.md)。核心不提供木马附件或公开上传入口；镜像预留虚构资料展示、下载和 provider 扩展接口，下载行为进入审计。
+
 仅在自己拥有或获明确授权的网站和测试环境中构建镜像。镜像使用合成数据；不要导入生产凭据、真实个人资料或可执行诱饵。
