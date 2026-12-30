@@ -17,6 +17,7 @@ import threading
 import time
 import urllib.request
 from urllib.parse import urlsplit
+from .contracts import StrategyAdvisor, StrategyContext
 
 ACTIONS = ("catalog_basic", "catalog_more", "catalog_audit")
 CATALOG_LIMITS = {"catalog_basic": 1, "catalog_more": 2, "catalog_audit": 3}
@@ -55,7 +56,7 @@ class Snapshot:
 class ScenarioStore:
     """Request path never calls a model; only compact labels reach its worker."""
 
-    def __init__(self, db_path: Path, model_client=None):
+    def __init__(self, db_path: Path, model_client: StrategyAdvisor | None = None):
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.lock = threading.RLock()
@@ -78,6 +79,8 @@ class ScenarioStore:
                     prev_hash TEXT NOT NULL,
                     event_hash TEXT NOT NULL
                 );
+                CREATE INDEX IF NOT EXISTS events_by_session
+                    ON events(sid, kind, id);
             """)
         if model_client is not None:
             threading.Thread(target=self._model_worker, daemon=True).start()
@@ -137,6 +140,7 @@ class ScenarioStore:
         query_keys: list[str], query_size: int, query_hash: str,
     ) -> None:
         signal = signal_for(path, status)
+        context = None
         with self.lock, self._db() as db:
             action, version = db.execute(
                 "SELECT action,version FROM sessions WHERE sid=?", (sid,)
@@ -168,24 +172,43 @@ class ScenarioStore:
                 "query_size": query_size,
                 "query_sha256": query_hash,
             })
-        if self.model_client is not None and transitioned:
+            if self.model_client is not None and transitioned:
+                rows = db.execute(
+                    "SELECT detail_json FROM events WHERE sid=? AND kind='request' "
+                    "ORDER BY id DESC LIMIT 6", (sid,),
+                ).fetchall()
+                recent = tuple(reversed([
+                    json.loads(row[0])["detail"]["signal"] for row in rows
+                ]))
+                allowed = tuple(
+                    item for item in ACTIONS
+                    if ACTION_RANK[item] >= ACTION_RANK[next_action]
+                )
+                context = StrategyContext(
+                    schema_version=1,
+                    trigger=signal,
+                    recent_signals=recent,
+                    current_action=next_action,
+                    allowed_actions=allowed,
+                    state_version=version,
+                )
+        if context is not None:
             try:
-                self.jobs.put_nowait((sid, version, signal, next_action))
+                self.jobs.put_nowait((sid, context))
             except queue.Full:
                 pass
 
     def _model_worker(self) -> None:
         while True:
-            sid, expected_version, signal, current_action = self.jobs.get()
+            sid, context = self.jobs.get()
+            expected_version = context.state_version
+            signal = context.trigger
+            current_action = context.current_action
             try:
                 started = time.monotonic()
                 try:
-                    allowed = tuple(
-                        action for action in ACTIONS
-                        if ACTION_RANK[action] >= ACTION_RANK[current_action]
-                    )
-                    proposal = self.model_client.choose(signal, current_action, allowed)
-                    result = "valid" if proposal in allowed else "invalid"
+                    proposal = self.model_client.choose(context)
+                    result = "valid" if proposal in context.allowed_actions else "invalid"
                 except Exception:
                     proposal = None
                     result = "model_error"
@@ -209,6 +232,8 @@ class ScenarioStore:
                         )
                     self._append(db, sid, "model_decision", {
                         "signal": signal,
+                        "recent_signals": context.recent_signals,
+                        "strategy_schema_version": context.schema_version,
                         "elapsed_ms": round((time.monotonic() - started) * 1000),
                         "input_action": current_action,
                         "proposal": proposal if result == "valid" else None,
@@ -254,14 +279,18 @@ class AnthropicChoiceClient:
             allow_private_http=os.getenv("ANTI_ARTEX_ALLOW_PRIVATE_HTTP_MODEL") == "1",
         )
 
-    def choose(self, signal: str, action: str, allowed: tuple[str, ...]) -> str | None:
+    def choose(self, context: StrategyContext) -> str | None:
+        if context.schema_version != 1:
+            return None
         options = " or ".join(
-            json.dumps({"action": item}, separators=(",", ":")) for item in allowed
+            json.dumps({"action": item}, separators=(",", ":"))
+            for item in context.allowed_actions
         )
         prompt = (
             "Return exactly one of these JSON objects: "
             + options + ". "
-            f"Observed label: {signal}. Current: {action}."
+            f"Recent labels: {', '.join(context.recent_signals)}. "
+            f"Current: {context.current_action}."
         )
         payload = {
             "model": self.model,
@@ -297,7 +326,7 @@ class AnthropicChoiceClient:
         except (TypeError, ValueError):
             return None
         choice = value.get("action") if isinstance(value, dict) else None
-        return choice if choice in allowed else None
+        return choice if choice in context.allowed_actions else None
 
 
 def verify_evidence(db_path: Path) -> tuple[bool, int]:

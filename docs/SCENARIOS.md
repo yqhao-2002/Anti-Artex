@@ -10,7 +10,7 @@
 
 动作只向更深阶段推进。模型只能从仍然允许的动作中选择，不能提供新 URL、代码、附件或响应正文。后台模型任务只在预设动作推进时提交，并有 128 项队列上限和三秒请求超时；结果过期、无效或超时时沿用预设动作。并发请求读取固定版本的动作，较旧的模型结果不会覆盖较新的预设状态。
 
-不配置模型时，预设动作照常运行。可选的 Anthropic 兼容后端通过 ANTI_ARTEX_MODEL_BASE_URL、ANTI_ARTEX_MODEL_NAME、ANTI_ARTEX_MODEL_TOKEN 配置。默认要求 HTTPS；仅在明确设置 ANTI_ARTEX_ALLOW_PRIVATE_HTTP_MODEL=1 时允许数字私网 IP 的 HTTP 地址。不要把令牌写进仓库或镜像。发给模型的只有 canary_catalog、decoy_download、api_probe 等标签与当前动作，不含请求体、Cookie、Authorization、IP 或原站数据。模型返回值仍需经过白名单校验。
+不配置模型时，预设动作照常运行。可选的 Anthropic 兼容后端通过 ANTI_ARTEX_MODEL_BASE_URL、ANTI_ARTEX_MODEL_NAME、ANTI_ARTEX_MODEL_TOKEN 配置。默认要求 HTTPS；仅在明确设置 ANTI_ARTEX_ALLOW_PRIVATE_HTTP_MODEL=1 时允许数字私网 IP 的 HTTP 地址。不要把令牌写进仓库或镜像。发给模型的只有最近最多 6 个固定行为标签、当前动作和允许动作，不含请求体、Cookie、Authorization、IP 或原站数据。模型返回值仍需经过白名单校验。
 
 ## 证据
 
@@ -23,3 +23,5 @@
 命令会输出事件数和当前链头哈希。应定期把链头哈希保存在镜像之外；单独保存在 SQLite 中的哈希链不能证明末尾事件没有被整体删除。根据部署场景设置日志访问权限、保留期限和外部备份。
 
 系统级信任边界与剩余风险见 [威胁模型](THREAT_MODEL.md)。
+
+后台模型适配契约见 [策略接口](STRATEGY_INTERFACE.md)。

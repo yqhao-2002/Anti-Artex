@@ -25,7 +25,7 @@ class BlockingModel:
         self.started = threading.Event()
         self.release = threading.Event()
 
-    def choose(self, signal, action, allowed):
+    def choose(self, context):
         self.started.set()
         self.release.wait(timeout=5)
         return "catalog_audit"
@@ -131,8 +131,8 @@ class ScenarioTests(unittest.TestCase):
                 self.started = threading.Event()
                 self.release = threading.Event()
 
-            def choose(self, signal, action, allowed):
-                if signal == "canary_catalog":
+            def choose(self, context):
+                if context.trigger == "canary_catalog":
                     self.started.set()
                     self.release.wait(timeout=5)
                     return "catalog_more"
@@ -160,9 +160,38 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(decisions[0]["result"], "stale")
         self.assertTrue(verify_evidence(self.mirror / "state" / "evidence.sqlite3")[0])
 
+    def test_strategy_interface_receives_labels_only(self):
+        class CapturingAdvisor:
+            def __init__(self):
+                self.context = None
+                self.called = threading.Event()
+
+            def choose(self, context):
+                self.context = context
+                self.called.set()
+                return context.current_action
+
+        advisor = CapturingAdvisor()
+        server, base = self.start_mirror(advisor)
+        _, headers, _ = self.call(base, "/api/v1/overview")
+        cookie = headers["Set-Cookie"].split(";", 1)[0]
+        self.call(
+            base, "/api/v1/unknown?token=private-query", cookie,
+            authorization="Bearer private-token",
+        )
+        self.assertTrue(advisor.called.wait(timeout=2))
+        context = advisor.context
+        self.assertEqual(context.schema_version, 1)
+        self.assertEqual(context.trigger, "api_probe")
+        self.assertEqual(context.recent_signals, ("routine", "api_probe"))
+        self.assertEqual(context.current_action, "catalog_more")
+        self.assertEqual(context.allowed_actions, ("catalog_more", "catalog_audit"))
+        self.assertNotIn("private-query", repr(context))
+        self.assertNotIn("private-token", repr(context))
+
     def test_model_cannot_regress_or_invent_actions(self):
         class RegressiveModel:
-            def choose(self, signal, action, allowed):
+            def choose(self, context):
                 return "catalog_basic"
 
         server, base = self.start_mirror(RegressiveModel())

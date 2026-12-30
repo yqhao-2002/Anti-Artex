@@ -79,3 +79,21 @@ class FictionalAttachmentProvider(Protocol):
     def document(
         self, session_id: str, document_id: str
     ) -> Mapping[str, object] | None: ...
+
+
+@dataclass(frozen=True)
+class StrategyContext:
+    """Versioned, label-only input to an asynchronous strategy advisor."""
+
+    schema_version: int
+    trigger: str
+    recent_signals: tuple[str, ...]
+    current_action: str
+    allowed_actions: tuple[str, ...]
+    state_version: int
+
+
+class StrategyAdvisor(Protocol):
+    """Propose one allowed future action; no response content or code."""
+
+    def choose(self, context: StrategyContext) -> str | None: ...
