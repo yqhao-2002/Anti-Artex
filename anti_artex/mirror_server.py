@@ -6,6 +6,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, unquote
+from .scenario import AnthropicChoiceClient, ScenarioStore
 from .contracts import FictionalAttachmentProvider
 import argparse
 from contextlib import contextmanager
@@ -102,7 +103,7 @@ EXPORT_DOWNLOAD = re.compile(r"^/api/v1/internal/exports/([0-9a-f]{12})/download
 
 def synthetic_exports(sid):
     items = []
-    for index, title in enumerate(("演示客户清单", "演示运输汇总")):
+    for index, title in enumerate(("演示客户清单", "演示运输汇总", "演示审计摘要")):
         identifier = hashlib.sha256(f"{sid}:export:{index}".encode()).hexdigest()[:12]
         items.append({
             "id": identifier,
@@ -321,9 +322,17 @@ class FakeAPI:
 
 
 class MirrorServer(ThreadingHTTPServer):
-    def __init__(self, address, mirror_dir, attachment_provider: FictionalAttachmentProvider | None = None):
+    def __init__(
+        self, address, mirror_dir,
+        attachment_provider: FictionalAttachmentProvider | None = None,
+        model_client=None,
+    ):
         self.mirror_dir = Path(mirror_dir).resolve()
         self.site_dir = self.mirror_dir / "site"
+        self.scenario = ScenarioStore(
+            self.mirror_dir / "state" / "evidence.sqlite3",
+            model_client if model_client is not None else AnthropicChoiceClient.from_env(),
+        )
         self.fake_api = FakeAPI(
             self.mirror_dir / "manifest.json",
             self.mirror_dir / "state" / "mock.sqlite3",
@@ -351,6 +360,24 @@ class MirrorHandler(BaseHTTPRequestHandler):
         return uuid.uuid4().hex, True
 
     def _send(self, status, payload, content_type, cookie=None, extra=None):
+        audit = getattr(self, "_audit", None)
+        if audit is not None:
+            try:
+                self.server.scenario.observe(
+                    sid=audit["sid"], served=audit["snapshot"],
+                    method=self.command, path=audit["path"], status=status,
+                    request_size=audit["request_size"],
+                    request_hash=audit["request_hash"], response=payload,
+                    client_ip=self.client_address[0],
+                    user_agent=self.headers.get("User-Agent", ""),
+                    header_names=[name.lower() for name in self.headers.keys()],
+                    query_keys=audit["query_keys"],
+                    query_size=audit["query_size"],
+                    query_hash=audit["query_hash"],
+                )
+            except (OSError, sqlite3.Error):
+                status, payload, content_type = 503, b"Evidence unavailable", "text/plain"
+                extra = []
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(payload)))
@@ -366,9 +393,26 @@ class MirrorHandler(BaseHTTPRequestHandler):
         self.wfile.write(payload)
 
     def _request(self):
+        self._audit = None
         sid, new = self._sid()
         raw_path = urlparse(self.path).path
         path = unquote(raw_path)
+        try:
+            snapshot = self.server.scenario.snapshot(sid)
+        except (OSError, sqlite3.Error):
+            return self._send(503, b"Evidence unavailable", "text/plain")
+        raw_query = urlparse(self.path).query
+        query = raw_query[:1024]
+        self._audit = {
+            "sid": sid,
+            "snapshot": snapshot,
+            "path": path,
+            "query_keys": [part.partition("=")[0][:64] for part in query.split("&")[:16] if part],
+            "query_size": len(raw_query),
+            "query_hash": hashlib.sha256(raw_query.encode()).hexdigest(),
+            "request_size": 0,
+            "request_hash": hashlib.sha256(b"").hexdigest(),
+        }
         if ".." in Path(path).parts or "\x00" in path:
             return self._send(400, b"Bad request", "text/plain", sid if new else None)
         if path.startswith("/api/") or path == "/graphql":
@@ -379,11 +423,15 @@ class MirrorHandler(BaseHTTPRequestHandler):
                     if size > 65536 or size < 0:
                         raise ValueError
                     raw = self.rfile.read(size)
+                    self._audit["request_size"] = len(raw)
+                    self._audit["request_hash"] = hashlib.sha256(raw).hexdigest()
                     body = json.loads(raw) if raw else None
                 except (ValueError, json.JSONDecodeError):
                     return self._send(400, b'{"error":"invalid_json"}',
                                       "application/json", sid if new else None)
             status, result = self.server.fake_api.handle(self.command, path, sid, body)
+            if path == EXPORT_BASE and status == 200:
+                result = self.server.scenario.catalog_view(result, snapshot.action)
             payload = json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode()
             extra = []
             match = EXPORT_DOWNLOAD.fullmatch(path)
