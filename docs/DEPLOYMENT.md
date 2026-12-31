@@ -34,7 +34,7 @@
 
     python3 -m anti_artex.site_bundle build --config examples/lanport/site.json --output work/lanport-bundle
     python3 -m anti_artex.site_bundle validate --bundle work/lanport-bundle
-    docker compose up --build -d
+    docker compose up --build --wait -d
     curl -i http://127.0.0.1:18769/api/v1/internal/exports
 
 compose.yaml 的 mirror 只连接内部网络，preview 容器在本机回环端口转发预览请求。默认只读挂载 work/lanport-bundle 到 /bundle，状态卷挂载到 /state，管理快照卷只读挂载到镜像的 /control。部署其他授权站点时，先构建该站点的镜像包，再设置 ANTI_ARTEX_BUNDLE_DIR 为包的绝对路径。Dockerfile 只包含通用运行器，不打包岚港云或业务源码。容器启动时校验包内资源摘要与接口覆盖；版本切换应使用新的包目录。

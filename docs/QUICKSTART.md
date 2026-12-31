@@ -51,7 +51,7 @@ docker info
 ```sh
 export ANTI_ARTEX_BUNDLE_DIR="$(realpath work/my-site-bundle)"
 export ANTI_ARTEX_HOST_PORT=18769
-docker compose up --build -d mirror preview
+docker compose up --build --wait -d mirror preview
 curl -i "http://127.0.0.1:18769/api/v1/internal/exports"
 ```
 
