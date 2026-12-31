@@ -33,7 +33,7 @@ compose.yaml 的 mirror 只连接内部网络，preview 容器在本机回环端
 
 资料接口的输入边界和业务方 provider 契约见 [附件接口与边界](ATTACHMENTS.md)。管理端上传服务尚未实现，也不暴露在公开镜像端口。
 
-镜像会话证据写在独立状态卷的 evidence.sqlite3 中。巡检 Agent 以独立的管理 profile 运行，不与镜像共用网络，没有公开端口。设置 `ANTI_ARTEX_PATROL_MODEL_BASE_URL/NAME/TOKEN` 后启动：
+镜像会话证据写在独立状态卷的 evidence.sqlite3 中。巡检 Agent 以独立的管理 profile 运行，不与镜像共用网络，没有公开端口。按需设置 `ANTI_ARTEX_PATROL_AGENT_MODE=shared|per-session`，再设置 `ANTI_ARTEX_PATROL_MODEL_BASE_URL/NAME/TOKEN` 后启动：
 
     docker compose --profile management up --build -d
 

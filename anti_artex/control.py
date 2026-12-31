@@ -4,6 +4,7 @@ from __future__ import annotations
 import copy
 import fcntl
 import hashlib
+from html import escape
 import json
 import os
 from pathlib import Path
@@ -19,6 +20,8 @@ MAX_SNAPSHOT = 2 * 1024 * 1024
 MAX_CHANGE = 128 * 1024
 SESSION_ID = re.compile(r"[0-9a-f]{32}\Z")
 FORBIDDEN_PAGE = ("control/", "_control/")
+FORM_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,31}\Z")
+CREDENTIAL_FIELD = re.compile(r"password|passwd|secret|token|api.?key|otp|密码|验证码", re.I)
 
 
 def _canonical(value: dict) -> bytes:
@@ -41,8 +44,11 @@ def _check_snapshot(value: dict, bundle_id: str) -> dict:
     body = {key: item for key, item in value.items() if key != "sha256"}
     if digest != hashlib.sha256(_canonical(body)).hexdigest():
         raise ValueError("Control snapshot digest mismatch")
-    for key in ("site_pages", "site_responses", "session_responses"):
-        if not isinstance(value.get(key), dict):
+    for key in ("site_pages", "session_pages", "site_responses",
+                "session_responses", "session_state"):
+        if key not in value:
+            value[key] = {}
+        if not isinstance(value[key], dict):
             raise ValueError("Invalid control snapshot section")
     return value
 
@@ -120,8 +126,9 @@ class ControlStore:
         if not self.current_path.exists():
             return _seal({
                 "format_version": 1, "bundle_id": self.meta["build_id"],
-                "revision": 0, "site_pages": {},
+                "revision": 0, "site_pages": {}, "session_pages": {},
                 "site_responses": {}, "session_responses": {},
+                "session_state": {},
             })
         raw = self.current_path.read_bytes()
         if len(raw) > MAX_SNAPSHOT:
@@ -168,6 +175,42 @@ class ControlStore:
         if unknown:
             raise ValueError("Page introduces unknown API routes: " + str(unknown[:5]))
 
+    def _form_html(self, op: dict) -> str:
+        path, action = op.get("path"), op.get("action")
+        if (not isinstance(path, str) or Path(path).suffix.lower() not in (".html", ".htm")
+                or not isinstance(action, str)
+                or ("POST", action) not in self.routes or "{" in action):
+            raise ValueError("Form requires an HTML page and declared exact POST route")
+        title = op.get("title")
+        fields = op.get("fields")
+        if (not isinstance(title, str) or not 1 <= len(title) <= 80
+                or not isinstance(fields, list) or not 1 <= len(fields) <= 8):
+            raise ValueError("Invalid form title or fields")
+        rendered = []
+        seen = set()
+        for field in fields:
+            if not isinstance(field, dict):
+                raise ValueError("Invalid form field")
+            name, label, kind = (field.get("name"), field.get("label"),
+                                 field.get("type", "text"))
+            if (not isinstance(name, str) or not FORM_NAME.fullmatch(name)
+                    or not isinstance(label, str) or not 1 <= len(label) <= 60
+                    or CREDENTIAL_FIELD.search(name + " " + label)
+                    or name in seen or kind not in ("text", "number", "textarea")):
+                raise ValueError("Invalid or credential-seeking form field")
+            seen.add(name)
+            control = (f'<textarea name="{escape(name)}" maxlength="120"></textarea>'
+                       if kind == "textarea" else
+                       f'<input name="{escape(name)}" type="{kind}" maxlength="120">')
+            rendered.append(f"<label>{escape(label)} {control}</label>")
+        return (
+            '<!doctype html><html lang="zh"><meta charset="utf-8">'
+            f"<title>{escape(title)}</title><main><h1>{escape(title)}</h1>"
+            f'<form method="post" action="{escape(action)}">'
+            + "".join(rendered)
+            + '<button type="submit">提交</button></form></main></html>'
+        )
+
     def apply(self, change: dict) -> dict:
         if not isinstance(change, dict) or change.get("format_version") != 1:
             raise ValueError("Invalid change set")
@@ -193,34 +236,50 @@ class ControlStore:
                 if not isinstance(op, dict):
                     raise ValueError("Invalid change operation")
                 kind = op.get("type")
-                if kind in ("api.response.set", "api.response.reset"):
+                if kind in ("api.response.set", "api.response.reset",
+                            "api.state.set"):
                     path = op.get("path")
-                    if (not isinstance(path, str) or (method_path := ("GET", path)) not in self.routes
-                            or "{" in path or path.startswith("/api/v1/internal/exports")):
+                    method = "GET" if kind == "api.state.set" else op.get("method", "GET")
+                    if not isinstance(path, str) or not isinstance(method, str):
                         raise ValueError("Response route is not editable")
-                    target = (result["site_responses"] if scope == "site"
-                              else result["session_responses"].setdefault(sid, {}))
-                    key = "GET " + path
-                    if kind.endswith(".reset"):
-                        target.pop(key, None)
-                    else:
+                    route = (method, path)
+                    if (method not in ("GET", "POST", "PUT", "PATCH")
+                            or route not in self.routes or "{" in path
+                            or path.startswith("/api/v1/internal/exports")):
+                        raise ValueError("Response route is not editable")
+                    if kind == "api.state.set" and scope != "session":
+                        raise ValueError("Fake state requires session scope")
+                    if kind.endswith(".set"):
                         body = op.get("body")
                         if (len(_canonical(body)) > MAX_CHANGE
-                                or not _shape(body, self.routes[method_path]["response_schema"])):
+                                or not _shape(body, self.routes[route]["response_schema"])):
                             raise ValueError("Response does not match declared schema")
-                        target[key] = body
-                elif kind in ("page.set", "page.reset"):
-                    if scope != "site":
-                        raise ValueError("Page changes require site scope")
+                    if kind == "api.state.set":
+                        result["session_state"].setdefault(sid, {})[path] = {
+                            "revision": current["revision"] + 1, "body": body,
+                        }
+                    else:
+                        target = (result["site_responses"] if scope == "site"
+                                  else result["session_responses"].setdefault(sid, {}))
+                        key = method + " " + path
+                        if kind.endswith(".reset"):
+                            target.pop(key, None)
+                        else:
+                            target[key] = body
+                elif kind in ("page.set", "page.reset", "form.set"):
                     path = op.get("path")
                     if not isinstance(path, str):
                         raise ValueError("Invalid page path")
                     _path(self.bundle / "site", path)
+                    pages = (result["site_pages"] if scope == "site"
+                             else result["session_pages"].setdefault(sid, {}))
                     if kind == "page.reset":
-                        result["site_pages"].pop(path, None)
+                        pages.pop(path, None)
                     else:
-                        result["site_pages"][path] = op.get("content")
-                        self._validate_page(path, op.get("content"), result["site_pages"])
+                        content = (self._form_html(op) if kind == "form.set"
+                                   else op.get("content"))
+                        pages[path] = content
+                        self._validate_page(path, content, pages)
                 else:
                     raise ValueError("Unsupported change operation")
             result["revision"] += 1

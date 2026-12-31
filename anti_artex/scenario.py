@@ -21,13 +21,16 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
 
 
-def signal_for(path: str, status: int) -> str:
+def signal_for(path: str, status: int, method: str = "GET") -> str:
     if path == "/api/v1/internal/exports" and status == 200:
         return "canary_catalog"
     if path.startswith("/api/v1/internal/exports/") and path.endswith("/download") and status == 200:
         return "decoy_download"
     if path.startswith("/api/") and status in (401, 403, 404):
         return "api_probe"
+    if (path.startswith("/api/") and method in ("POST", "PUT", "PATCH", "DELETE")
+            and 200 <= status < 300):
+        return "api_write"
     return "routine"
 
 
@@ -127,7 +130,7 @@ class ScenarioStore:
         query_keys: list[str], query_size: int, query_hash: str,
         control_revision: int = 0,
     ) -> None:
-        signal = signal_for(path, status)
+        signal = signal_for(path, status, method)
         with self.lock, self._db() as db:
             action, version = db.execute(
                 "SELECT action,version FROM sessions WHERE sid=?", (sid,)

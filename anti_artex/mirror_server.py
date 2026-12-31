@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse, unquote
+from urllib.parse import urlparse, unquote, parse_qs
 from .control import ControlReader
 from .scenario import ScenarioStore
 from .site_bundle import validate_bundle
@@ -167,6 +167,31 @@ class FakeAPI:
                 "sid TEXT NOT NULL, path TEXT NOT NULL, payload TEXT NOT NULL,"
                 "PRIMARY KEY(sid,path))"
             )
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS control_applied ("
+                "sid TEXT NOT NULL, path TEXT NOT NULL, revision INTEGER NOT NULL,"
+                "PRIMARY KEY(sid,path))"
+            )
+
+    def apply_control(self, sid: str, control: dict | None) -> None:
+        edits = control.get("session_state", {}).get(sid, {}) if control else {}
+        if not edits:
+            return
+        with self.lock, self._db() as db:
+            for path, record in edits.items():
+                revision = record["revision"]
+                previous = db.execute(
+                    "SELECT revision FROM control_applied WHERE sid=? AND path=?",
+                    (sid, path),
+                ).fetchone()
+                if previous and previous[0] >= revision:
+                    continue
+                self._write(db, sid, path, record["body"])
+                db.execute(
+                    "INSERT OR REPLACE INTO control_applied(sid,path,revision)"
+                    " VALUES(?,?,?)",
+                    (sid, path, revision),
+                )
 
     def _generate(self, schema, seed):
         return generate(schema, seed, profile=self.data_profile)
@@ -438,6 +463,11 @@ class MirrorHandler(BaseHTTPRequestHandler):
             return self._send(400, b"Bad request", "text/plain", sid if new else None)
         if path == "/control" or path.startswith(("/control/", "/_control/")):
             return self._send(404, b"Not found", "text/plain", sid if new else None)
+        try:
+            self.server.fake_api.apply_control(sid, self._control)
+        except (OSError, sqlite3.Error, ValueError, KeyError):
+            return self._send(503, b"Fake state unavailable", "text/plain",
+                              sid if new else None)
         if path.startswith("/api/") or path == "/graphql":
             body = None
             if self.command in ("POST", "PUT", "PATCH"):
@@ -448,15 +478,29 @@ class MirrorHandler(BaseHTTPRequestHandler):
                     raw = self.rfile.read(size)
                     self._audit["request_size"] = len(raw)
                     self._audit["request_hash"] = hashlib.sha256(raw).hexdigest()
-                    body = json.loads(raw) if raw else None
-                except (ValueError, json.JSONDecodeError):
-                    return self._send(400, b'{"error":"invalid_json"}',
+                    content_type = self.headers.get(
+                        "Content-Type", "application/json",
+                    ).split(";", 1)[0].strip().lower()
+                    if content_type == "application/x-www-form-urlencoded":
+                        fields = parse_qs(raw.decode("utf-8"), keep_blank_values=True,
+                                          max_num_fields=32)
+                        if any(len(key) > 64 or len(values[-1]) > 500
+                               for key, values in fields.items()):
+                            raise ValueError
+                        body = {key: values[-1] for key, values in fields.items()}
+                    elif content_type in ("application/json", ""):
+                        body = json.loads(raw) if raw else None
+                    else:
+                        return self._send(415, b'{"error":"unsupported_media_type"}',
+                                          "application/json", sid if new else None)
+                except (ValueError, UnicodeDecodeError, json.JSONDecodeError):
+                    return self._send(400, b'{"error":"invalid_body"}',
                                       "application/json", sid if new else None)
             status, result = self.server.fake_api.handle(self.command, path, sid, body)
             if path == EXPORT_BASE and status == 200:
                 result = self.server.scenario.catalog_view(result, snapshot.action)
-            if self.command == "GET" and status == 200 and self._control:
-                key = "GET " + path
+            if status in (200, 201) and self._control:
+                key = self.command + " " + path
                 session_values = self._control["session_responses"].get(sid, {})
                 if key in session_values:
                     result = session_values[key]
@@ -484,11 +528,14 @@ class MirrorHandler(BaseHTTPRequestHandler):
         if not candidate.is_relative_to(self.server.site_dir):
             return self._send(400, b"Bad request", "text/plain", sid if new else None)
         pages = self._control["site_pages"] if self._control else {}
-        overlay = pages.get(relative.as_posix())
+        session_pages = (self._control["session_pages"].get(sid, {})
+                         if self._control else {})
+        overlay = session_pages.get(relative.as_posix(),
+                                    pages.get(relative.as_posix()))
         if not candidate.is_file() and overlay is None and not relative.suffix:
             candidate = self.server.site_dir / "index.html"
             relative = Path("index.html")
-            overlay = pages.get("index.html")
+            overlay = session_pages.get("index.html", pages.get("index.html"))
         if overlay is None and not candidate.is_file():
             return self._send(404, b"Not found", "text/plain", sid if new else None)
         data = overlay.encode() if overlay is not None else candidate.read_bytes()

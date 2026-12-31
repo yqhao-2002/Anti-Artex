@@ -21,15 +21,24 @@
 }
 ```
 
-`api.response.set/reset` 只能改镜像包中已声明的精确 GET 路由，响应必须匹配其结构；内置资料下载不可改。`page.set/reset` 仅允许站点范围的 HTML/CSS/JS 文件，拒绝外部 URL、密码框和未知 API。单次最多 8 个操作，版本冲突会被拒绝。服务端不执行模型生成的代码，也不能连接原站。发布的本地 JavaScript 会在访问者浏览器中运行，必须审查其行为。
+会话是默认的动态范围。允许的操作：
+
+- `api.response.set/reset`：改已声明的精确 GET/POST/PUT/PATCH 路由的可见 JSON 响应，结构必须匹配契约；内置资料下载不可改。
+- `api.state.set`：将契约匹配的 JSON 写入指定会话的假数据库 GET 记录。每个快照版本只应用一次，后续表单提交不会被旧版本覆盖。
+- `page.set/reset`：改站点或指定会话的本地 HTML/CSS/JS 页面。
+- `form.set`：在站点或指定会话生成 HTML 表单，action 只能是已声明的精确 POST 路由；仅支持普通文本、数字和多行文本字段，不接受凭据类字段。
+
+所有操作只能作用于镜像包中声明的接口与本地页面，并经过内容、结构和版本校验。单次最多 8 个操作，版本冲突会被拒绝。服务端不执行模型生成的代码，也不能连接原站。发布的本地 JavaScript 会在访问者浏览器中运行，部署者仍须审查其行为。
 
     python3 -m anti_artex.control --bundle work/lanport-bundle --control-dir work/control --changeset /private/change.json
 
-Patrol Agent 在独立进程中读取并核验镜像证据，只把固定行为标签与有限的授权镜像结构发给模型；不发送原始请求体、凭据、查询值或 IP。模型可提出最多两个操作，经同一接口校验后发布。它可以按会话调整假响应，也可发布站点页面版本。
+Patrol Agent 在独立管理进程中核验镜像证据，只把固定行为标签、有限的已声明接口结构与授权页面片段交给模型；不发送原始请求体、凭据、查询值或 IP。它逐个处理诱饵、资料下载、API 探查和假 API 写入事件，每次最多提议 3 个操作，并将变更限制在对应会话。请求线程始终立即走预设流程；模型发布的改动影响后续请求。
+
+`--agent-mode shared`（默认）由一个逻辑巡检 Agent 统一处理所有会话；每次决策仍只收到一个会话的近期信号，发布的改动按会话隔离。`--agent-mode per-session` 使用同一个管理进程和模型服务，但按会话保存独立的短策略记忆，支持持续剧情。两者都不会为每名访客启动容器。可在 Compose 设置 `ANTI_ARTEX_PATROL_AGENT_MODE=per-session`。
 
     export ANTI_ARTEX_PATROL_MODEL_BASE_URL=https://model.example.invalid
     export ANTI_ARTEX_PATROL_MODEL_NAME=your-model
     # 私下设置 ANTI_ARTEX_PATROL_MODEL_TOKEN
-    python3 -m anti_artex.patrol_agent --bundle work/lanport-bundle --evidence work/lanport-state/evidence.sqlite3 --control-dir work/control --poll-seconds 5
+    python3 -m anti_artex.patrol_agent --bundle work/lanport-bundle --evidence work/lanport-state/evidence.sqlite3 --control-dir work/control --agent-mode shared --poll-seconds 5
 
-`--poll-seconds 0` 只巡检一次；没有模型配置时返回 `model_not_configured`。管理容器的配置见 [部署](DEPLOYMENT.md)。当前巡检按新出现的诱饵、下载或探查标签触发，不做访问者身份归属；人工审核、额度和外部证据锚定是生产部署的后续工作。
+`--poll-seconds 0` 只巡检一次；没有模型配置时返回 `model_not_configured`。管理容器的配置见 [部署](DEPLOYMENT.md)。当前巡检不做访问者身份归属；生产环境仍需设置模型调用额度、保留期限和审计链头外部锚定。

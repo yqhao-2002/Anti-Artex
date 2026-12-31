@@ -55,7 +55,7 @@ docker compose up --build -d mirror preview
 curl -i "http://127.0.0.1:18769/api/v1/internal/exports"
 ```
 
-启用独立巡检容器前，私下提供 `ANTI_ARTEX_PATROL_MODEL_BASE_URL`、`ANTI_ARTEX_PATROL_MODEL_NAME`、`ANTI_ARTEX_PATROL_MODEL_TOKEN`，再运行 `docker compose --profile management up -d patrol`。巡检容器没有公开端口；镜像只读挂载它发布的控制快照。模型未配置时可先只运行镜像，预设动作和取证仍有效。
+启用独立巡检容器前，可设置 `ANTI_ARTEX_PATROL_AGENT_MODE=shared`（默认）或 `per-session`。前者用一个逻辑 Agent 逐个处理会话，后者为每个会话保存独立策略记忆；两者都保持会话假数据隔离。私下提供 `ANTI_ARTEX_PATROL_MODEL_BASE_URL`、`ANTI_ARTEX_PATROL_MODEL_NAME`、`ANTI_ARTEX_PATROL_MODEL_TOKEN`，再运行 `docker compose --profile management up -d patrol`。巡检容器没有公开端口；镜像只读挂载它发布的控制快照。模型未配置时可先只运行镜像，预设动作和取证仍有效。
 
 ```sh
 docker compose ps

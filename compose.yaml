@@ -43,7 +43,7 @@ services:
     profiles: ["management"]
     restart: unless-stopped
     read_only: true
-    command: ["python", "-m", "anti_artex.patrol_agent", "--bundle", "/bundle", "--evidence", "/state/evidence.sqlite3", "--control-dir", "/control", "--poll-seconds", "5"]
+    command: ["python", "-m", "anti_artex.patrol_agent", "--bundle", "/bundle", "--evidence", "/state/evidence.sqlite3", "--control-dir", "/control", "--agent-mode", "${ANTI_ARTEX_PATROL_AGENT_MODE:-shared}", "--poll-seconds", "5"]
     environment:
       ANTI_ARTEX_PATROL_MODEL_BASE_URL: ${ANTI_ARTEX_PATROL_MODEL_BASE_URL:-}
       ANTI_ARTEX_PATROL_MODEL_TOKEN: ${ANTI_ARTEX_PATROL_MODEL_TOKEN:-}
