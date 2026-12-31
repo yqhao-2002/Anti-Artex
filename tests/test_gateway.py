@@ -199,6 +199,44 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual((status, body["source"]), (200, "origin"))
         self.assertEqual(len(self.mirror.calls), 0)
 
+    def test_diversion_drain_blocks_new_decoys_and_keeps_pins(self):
+        mode = Path(self.tmp.name) / "routing-mode"
+        self.gateway.routing_mode_path = mode
+        mode.write_text("drain")
+        status, headers, body = self.get("/api/v1/internal/exports")
+        self.assertEqual((status, body), (404, b"Not found"))
+        cookie = headers["Set-Cookie"].split(";", 1)[0]
+        self.assertEqual(self.get("/normal", {"Cookie": cookie})[2]["source"],
+                         "origin")
+        self.assertEqual(len(self.mirror.calls), 0)
+        mode.write_text("active")
+        self.assertEqual(
+            self.get("/api/v1/internal/exports", {"Cookie": cookie})[2]["source"],
+            "mirror",
+        )
+        mode.write_text("drain")
+        self.assertEqual(self.get("/normal", {"Cookie": cookie})[2]["source"],
+                         "mirror")
+        self.assertEqual(self.get("/api/v1/internal/exports")[0], 404)
+        mode.unlink()
+        self.assertEqual(self.get("/api/v1/internal/exports")[0], 404)
+        mode.write_text("invalid")
+        self.assertEqual(self.get("/api/v1/internal/exports")[0], 404)
+        self.assertEqual(len(self.origin.calls), 1)
+        self.mirror.shutdown()
+        self.mirror.server_close()
+        self.assertEqual(self.get("/normal", {"Cookie": cookie})[0], 502)
+        self.assertEqual(len(self.origin.calls), 1)
+        self.assertTrue(verify_evidence(
+            Path(self.tmp.name) / "gateway.sqlite3")[0])
+
+    def test_encoded_decoy_cannot_reach_origin(self):
+        status, _, body = self.get("/api/v1/internal/%65xports")
+        self.assertEqual((status, body["source"]), (200, "mirror"))
+        self.assertEqual(len(self.origin.calls), 0)
+        self.assertEqual(self.get("/api/v1/internal/%2565xports")[0], 400)
+        self.assertEqual(len(self.origin.calls), 0)
+
     def test_only_local_upstreams_are_accepted(self):
         with self.assertRaises(ValueError):
             upstream_url("https://example.com")

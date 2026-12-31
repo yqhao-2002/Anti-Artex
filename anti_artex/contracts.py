@@ -30,7 +30,7 @@ class DetectionDecision:
 
 @dataclass(frozen=True)
 class RouteDecision:
-    destination: Literal["origin", "mirror"]
+    destination: Literal["origin", "mirror", "blocked"]
     reason: str
     sticky: bool = False
 

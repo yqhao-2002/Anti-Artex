@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import urlsplit, urlunsplit, unquote
 import argparse
 from contextlib import contextmanager
 import hashlib
@@ -65,12 +65,15 @@ class RuleDetector:
 
 class StickyRouter:
     def choose(
-        self, decision: DetectionDecision, previous: RouteDecision | None
+        self, decision: DetectionDecision, previous: RouteDecision | None,
+        routing_mode: str = "active",
     ) -> RouteDecision:
         if previous and previous.destination == "mirror":
             return RouteDecision("mirror", "session_already_pinned", True)
         if decision.risk_score >= 80:
-            return RouteDecision("mirror", "explicit_decoy_hit", True)
+            if routing_mode == "active":
+                return RouteDecision("mirror", "explicit_decoy_hit", True)
+            return RouteDecision("blocked", "diversion_draining", False)
         return RouteDecision("origin", "no_decoy_hit", False)
 
 
@@ -147,21 +150,24 @@ class GatewayState:
             db.commit()
             return sid, self._signed(sid)
 
-    def route(self, sid: str) -> RouteDecision | None:
+    def decide(self, sid: str, detection: DetectionDecision,
+               router: StickyRouter, routing_mode: str) -> RouteDecision:
+        # The read and pin share a lock so concurrent requests cannot send
+        # an already-diverted session back to the origin.
         with self.lock, self._db() as db:
             row = db.execute(
                 "SELECT destination FROM sessions WHERE sid=?", (sid,)
             ).fetchone()
-        if row and row[0] == "mirror":
-            return RouteDecision("mirror", "session_already_pinned", True)
-        return None
-
-    def pin_mirror(self, sid: str) -> None:
-        with self.lock, self._db() as db:
-            db.execute(
-                "UPDATE sessions SET destination='mirror' WHERE sid=?", (sid,)
-            )
-            db.commit()
+            if row is None:
+                raise ValueError("Unknown gateway session")
+            previous = (RouteDecision("mirror", "session_already_pinned", True)
+                        if row[0] == "mirror" else None)
+            decision = router.choose(detection, previous, routing_mode)
+            if decision.destination == "mirror":
+                db.execute(
+                    "UPDATE sessions SET destination='mirror' WHERE sid=?", (sid,)
+                )
+            return decision
 
     def mirror_cookie(self, sid: str) -> str | None:
         with self.lock, self._db() as db:
@@ -233,6 +239,18 @@ def upstream_url(value: str) -> str:
     return value.rstrip("/")
 
 
+def normalized_path(raw: str) -> str:
+    parsed = urlsplit(raw)
+    if not raw.startswith("/") or raw.startswith("//") or parsed.scheme or parsed.netloc:
+        raise ValueError("Invalid request target")
+    path = unquote(parsed.path, errors="strict")
+    if (not path.startswith("/") or "//" in path or "\\" in path
+            or "%" in path or any(part in (".", "..") for part in path.split("/"))
+            or any(ord(char) < 32 or ord(char) == 127 for char in path)):
+        raise ValueError("Ambiguous request path")
+    return path
+
+
 def origin_cookies(raw: str) -> str:
     try:
         parsed = SimpleCookie()
@@ -256,7 +274,9 @@ class GatewayServer(ThreadingHTTPServer):
     def __init__(
         self, address, origin: str, mirror: str, state_dir: Path,
         canary_paths: set[str] | None = None,
+        routing_mode_path: Path | None = None,
     ):
+        self.routing_mode_path = Path(routing_mode_path) if routing_mode_path else None
         self.origin = upstream_url(origin)
         self.mirror = upstream_url(mirror)
         if self.origin == self.mirror:
@@ -268,6 +288,15 @@ class GatewayServer(ThreadingHTTPServer):
             urllib.request.ProxyHandler({}), NoRedirect()
         )
         super().__init__(address, GatewayHandler)
+
+    def routing_mode(self) -> str:
+        if self.routing_mode_path is None:
+            return "active"
+        try:
+            mode = self.routing_mode_path.read_text(encoding="ascii").strip()
+        except (OSError, UnicodeError):
+            return "drain"
+        return mode if mode in ("active", "drain") else "drain"
 
 
 class GatewayHandler(BaseHTTPRequestHandler):
@@ -294,10 +323,10 @@ class GatewayHandler(BaseHTTPRequestHandler):
             self.wfile.write(body)
 
     def _handle(self):
-        if not self.path.startswith("/") or self.path.startswith("//"):
+        try:
+            path = normalized_path(self.path)
+        except (ValueError, UnicodeError):
             return self._send(400, b"Bad request", "text/plain")
-        parsed = urlsplit(self.path)
-        path = parsed.path
         try:
             length = int(self.headers.get("Content-Length", "0"))
             if length < 0 or length > MAX_BODY:
@@ -314,10 +343,24 @@ class GatewayHandler(BaseHTTPRequestHandler):
             attributes={"user_agent": self.headers.get("User-Agent", "")[:160]},
         )
         detection = self.server.detector.assess(observation)
-        previous = self.server.state.route(sid)
-        decision = self.server.router.choose(detection, previous)
-        if decision.destination == "mirror":
-            self.server.state.pin_mirror(sid)
+        routing_mode = self.server.routing_mode()
+        decision = self.server.state.decide(
+            sid, detection, self.server.router, routing_mode,
+        )
+        if decision.destination == "blocked":
+            data = b"Not found"
+            self.server.state.record(sid, {
+                "method": self.command, "path": path[:300],
+                "client_ip": self.client_address[0],
+                "risk_score": detection.risk_score,
+                "signals": detection.reasons,
+                "framework_candidates": detection.framework_candidates,
+                "destination": "blocked", "route_reason": decision.reason,
+                "routing_mode": routing_mode, "status": 404,
+                "request_sha256": hashlib.sha256(body or b"").hexdigest(),
+                "response_sha256": hashlib.sha256(data).hexdigest(),
+            })
+            return self._send(404, data, "text/plain", new_cookie)
         upstream = self.server.mirror if decision.destination == "mirror" else self.server.origin
         headers = {}
         for name in ("Accept", "Accept-Language", "User-Agent", "Content-Type"):
@@ -390,6 +433,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
             "framework_candidates": detection.framework_candidates,
             "destination": decision.destination,
             "route_reason": decision.reason,
+            "routing_mode": routing_mode,
             "status": status,
             "request_sha256": hashlib.sha256(body or b"").hexdigest(),
             "response_sha256": hashlib.sha256(data).hexdigest(),
@@ -420,6 +464,8 @@ def main():
     parser.add_argument("--port", type=int, default=18768)
     parser.add_argument("--canary", action="append", default=[])
     parser.add_argument("--bundle", help="Validated mirror bundle containing canary paths")
+    parser.add_argument("--routing-mode-file", type=Path,
+                        help="Management-owned file containing active or drain")
     args = parser.parse_args()
     if args.bundle and args.canary:
         parser.error("Use either --bundle or --canary")
@@ -433,6 +479,7 @@ def main():
         args.mirror,
         Path(args.state_dir),
         canaries,
+        args.routing_mode_file,
     )
     print(f"Gateway listening on 127.0.0.1:{server.server_port}", flush=True)
     server.serve_forever()

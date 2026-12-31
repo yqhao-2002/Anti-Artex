@@ -8,6 +8,26 @@
 
 建议先用 GET /api/v1/internal/exports 触发。User-Agent 等单一特征只能作为弱信号。入口应签发不可伪造的会话标识，向镜像转发请求前去掉原站 Cookie、Authorization 和业务凭据。镜像故障时返回错误，不能回退原站。
 
+## 入口分流与回滚契约
+
+部署者的现有 Ingress/WAF 必须实现并验收以下状态。参考网关已把这些状态做成可测试的本机实现；真实入口仍需按现场产品配置。
+
+| 状态 | 普通新会话 | 新会话命中明确诱饵 | 已固定镜像会话 |
+| --- | --- | --- | --- |
+| active | 原站 | 镜像并固定 | 镜像 |
+| drain（停止新增分流） | 原站 | 404，不转发原站 | 继续镜像；镜像不可用时返回 502 |
+
+入口只用部署者确认的诱饵路径触发，不凭 User-Agent 单独分流。路径在匹配前应做一次严格解码；有双重编码、路径穿越或含混斜杠的请求应拒绝。固定会话的判断和写入必须原子化，避免固定状态写入后的新路由决策仍指向原站；命中前已经在途的请求需要入口层另行评估。镜像请求必须剥离原站 Cookie、Authorization 和业务凭据；原站请求不应收到镜像 Cookie。镜像或控制面故障不可回退原站。
+
+本机参考网关可通过仅管理侧可写的文件切换模式：
+
+    printf 'active\n' > work/gateway-route.next && mv work/gateway-route.next work/gateway-route
+    python3 -m anti_artex.gateway --origin http://127.0.0.1:18765 --mirror http://127.0.0.1:18769 --state-dir work/gateway-state --bundle work/lanport-bundle --routing-mode-file work/gateway-route --port 18768
+
+将文件内容原子改为 `drain` 可停止新增分流；文件缺失或内容无效也按 `drain` 处理。这个开关不解除已经固定的镜像会话，否则攻击者可能被送回原站。不要把开关文件或网关状态卷暴露到公开端口。
+
+真实服务器验收时，先用虚构原站和镜像做灰度：检查普通访问、诱饵命中、后续固定、带原站 Cookie/Authorization 的镜像请求、编码路径、`drain`、镜像故障以及审计事件。全部通过后再接入授权业务入口。需确认入口产品、TLS 终止、可信代理来源、原站地址、诱饵路径、会话存储与回滚操作；本机 Python 网关不承担通用生产反向代理的职责。
+
 ## 本地容器样例
 
 先在仓库根目录生成并校验镜像包，再运行容器。若 Docker 使用非默认 socket，先设置 `DOCKER_HOST`：
