@@ -4,8 +4,6 @@ services:
     image: anti-artex-mirror:local
     restart: unless-stopped
     read_only: true
-    ports:
-      - "127.0.0.1:18769:8080"
     volumes:
       - ${ANTI_ARTEX_BUNDLE_DIR:-./work/lanport-bundle}:/bundle:ro
       - mirror_state:/state
@@ -17,6 +15,26 @@ services:
     pids_limit: 128
     mem_limit: 256m
     networks:
+      - decoy
+
+  preview:
+    image: anti-artex-mirror:local
+    build: .
+    restart: unless-stopped
+    read_only: true
+    command: ["python", "-m", "anti_artex.preview_proxy"]
+    depends_on:
+      - mirror
+    ports:
+      - "127.0.0.1:${ANTI_ARTEX_HOST_PORT:-18769}:8080"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 64
+    mem_limit: 128m
+    networks:
+      - public
       - decoy
 
   patrol:
@@ -47,6 +65,7 @@ services:
       - management
 
 networks:
+  public:
   management:
   decoy:
     internal: true

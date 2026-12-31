@@ -12,7 +12,7 @@
 
 每次构建使用新目录；已存在的输出目录不会被覆盖。包包括 site/、manifest.json、coverage.json、build_plan.json 和 bundle.json；启用 --agent 时另有 construction_report.json。bundle.json 记录站点 ID、构建 ID、诱饵路径及文件 SHA-256。校验可发现包文件的意外改动；它不是数字签名，不能证明构建者身份。
 
-Dockerfile 只装通用运行器。compose.yaml 用 ANTI_ARTEX_BUNDLE_DIR 指向包目录，默认使用 work/lanport-bundle；挂载为只读 /bundle，独立可写状态卷是 /state。镜像启动时再次校验包，缺失结构或资源摘要不符就拒绝启动。远端当前 Docker daemon 不可用，容器实际启动仍待在有 Docker 的环境验收。
+Dockerfile 只装通用运行器。compose.yaml 用 ANTI_ARTEX_BUNDLE_DIR 指向包目录，默认使用 work/lanport-bundle；挂载为只读 /bundle，独立可写状态卷是 /state。镜像启动时再次校验包，缺失结构或资源摘要不符就拒绝启动。远端的 Docker daemon 使用非默认 socket；设置正确的 `DOCKER_HOST` 后已完成镜像与本机预览容器验收。
 
 本地入口参考网关可传 --bundle work/lanport-bundle，读取同一份诱饵路径。生产 Ingress/WAF 需另行实现相同的诱饵命中与会话固定规则。
 

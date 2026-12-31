@@ -15,6 +15,8 @@
 
 ## 快速开始
 
+面向新站点的初始化、自检、构建、验收与 Docker 部署步骤见 [开发者快速开始](docs/QUICKSTART.md)。
+
 需要 Python 3.11+。JSON 格式的 OpenAPI 无额外依赖；YAML 需要安装 PyYAML。
 
 在仓库根目录执行：
@@ -36,9 +38,9 @@
       --steps /private/steps.json \
       --output /private/browser-inventory.json
 
-构建时增加 --browser-inventory /private/browser-inventory.json。步骤文件支持显式的 goto、click、fill 和 wait；程序不会自行提交表单。
+在站点配置 `site.json` 中加入 `browser_inventory` 文件路径。步骤文件支持显式的 goto、click、fill 和 wait；程序不会自行提交表单。
 
-把前端构建目录传给 --source-dir，把项目源码传给 --source-code。源码仅用于枚举路由，不会复制进镜像。请检查生成的 site/ 与 manifest.json；HTML 或前端资源若含有真实数据，仍需在发布前移除。外部绝对 URL 会使构建失败，直到部署者完成映射或清理。
+初始化项目时使用 `--source-dir` 指向前端构建目录、`--source-code` 指向项目源码，或编辑 `site.json` 中对应字段。源码仅用于枚举路由，不会复制进镜像。请检查生成的 site/ 与 manifest.json；HTML 或前端资源若含有真实数据，仍需在发布前移除。外部绝对 URL 会使构建失败，直到部署者完成映射或清理。
 
 ## 接口枚举的边界
 
@@ -56,11 +58,13 @@ manifest.json 的 coverage 会列出发现数量和缺失响应结构。接口�
 
 整体模块边界与分阶段接入方式见 [项目骨架](docs/ARCHITECTURE.md)。
 
+- anti_artex/scaffold.py：新站点初始化、预检和临时验收。
 - anti_artex/mirror_builder.py：离线页面捕获与多来源接口清单。
 - anti_artex/site_bundle.py：站点配置、覆盖门禁、版本化镜像包与校验。
 - anti_artex/build_agent.py：构建期统一模型 Agent；build_plan.py 负责敏感接口复核优先级。
 - anti_artex/site_agent.py：构建时 coding agent 的受限站点文件改动与校验。
 - anti_artex/mirror_server.py：静态资源、合成响应、虚构附件与隔离状态。
+- anti_artex/preview_proxy.py：本机预览入口；镜像容器保持内部网络隔离。
 - anti_artex/gateway.py：诱饵命中后的本机会话分流与审计参考实现。
 - anti_artex/scenario.py：镜像证据链和预设动作。
 - anti_artex/patrol_agent.py、anti_artex/control.py：管理侧巡检和统一受限变更接口。

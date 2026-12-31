@@ -287,6 +287,13 @@ def build_bundle(config: Path, output: Path,
             json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8"
         )
         validate_bundle(staging)
+        # The runtime container is non-root and mounts the finished bundle read-only.
+        staging.chmod(0o755)
+        for item in staging.rglob("*"):
+            if item.is_dir():
+                item.chmod(0o755)
+            elif item.is_file():
+                item.chmod(0o644)
         staging.rename(output)
         return meta
     finally:

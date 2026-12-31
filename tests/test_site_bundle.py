@@ -65,6 +65,8 @@ class SiteBundleTests(unittest.TestCase):
         build_bundle(self.make_site(), other)
         self.assertNotEqual(validate_bundle(lanport)["build_id"],
                             validate_bundle(other)["build_id"])
+        self.assertEqual(lanport.stat().st_mode & 0o777, 0o755)
+        self.assertEqual((lanport / "bundle.json").stat().st_mode & 0o777, 0o644)
         self.assertEqual(validate_bundle(other)["site_id"], "other-site")
         self.assertFalse((lanport / "site/server.py").exists())
         self.assertFalse((other / "site/other-openapi.json").exists())

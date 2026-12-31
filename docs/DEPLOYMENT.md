@@ -10,16 +10,16 @@
 
 ## 本地容器样例
 
-先在仓库根目录生成并校验镜像包，再运行容器：
+先在仓库根目录生成并校验镜像包，再运行容器。若 Docker 使用非默认 socket，先设置 `DOCKER_HOST`：
 
     python3 -m anti_artex.site_bundle build --config examples/lanport/site.json --output work/lanport-bundle
     python3 -m anti_artex.site_bundle validate --bundle work/lanport-bundle
     docker compose up --build -d
     curl -i http://127.0.0.1:18769/api/v1/internal/exports
 
-compose.yaml 默认只读挂载 work/lanport-bundle 到 /bundle，状态卷挂载到 /state，管理快照卷只读挂载到镜像的 /control。部署其他授权站点时，先构建该站点的镜像包，再设置 ANTI_ARTEX_BUNDLE_DIR 为包的绝对路径。Dockerfile 只包含通用运行器，不打包岚港云或业务源码。容器启动时校验包内资源摘要与接口覆盖；版本切换应使用新的包目录。
+compose.yaml 的 mirror 只连接内部网络，preview 容器在本机回环端口转发预览请求。默认只读挂载 work/lanport-bundle 到 /bundle，状态卷挂载到 /state，管理快照卷只读挂载到镜像的 /control。部署其他授权站点时，先构建该站点的镜像包，再设置 ANTI_ARTEX_BUNDLE_DIR 为包的绝对路径。Dockerfile 只包含通用运行器，不打包岚港云或业务源码。容器启动时校验包内资源摘要与接口覆盖；版本切换应使用新的包目录。
 
-样例只绑定本机回环地址。容器以非 root 运行，使用只读文件系统、独立状态卷及内部 Docker 网络。接入已有入口时，应使入口可访问镜像网络，并保持镜像不能主动访问生产网。端口冲突时修改 compose.yaml 的宿主机端口。
+预览端口只绑定本机回环地址。容器以非 root 运行；mirror 使用只读文件系统、独立状态卷和内部 Docker 网络。preview 不持有镜像包、证据或模型令牌。生产入口应接入镜像的内部网络并实现分流；生产部署可只启动 mirror 与管理侧巡检，不运行 preview。端口冲突时设置 ANTI_ARTEX_HOST_PORT。
 
 样例镜像包使用 examples/lanport 的虚构站点及 OpenAPI 契约。换成业务方站点前，应在隔离环境中审查生成的 site/、manifest.json、接口覆盖与外链；不能把真实数据或凭据打入镜像。
 
