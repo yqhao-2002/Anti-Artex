@@ -14,6 +14,8 @@ from anti_artex.mirror_server import MirrorServer
 
 from anti_artex.gateway import GatewayServer, upstream_url, verify_evidence
 from anti_artex.trace_report import build_report
+from anti_artex.acceptance import run_probe, _local_base
+from anti_artex.site_bundle import build_bundle
 
 
 MIRROR_SID = "a" * 32
@@ -257,6 +259,37 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(len(self.origin.calls), 0)
         self.assertEqual(self.get("/api/v1/internal/%2565xports")[0], 400)
         self.assertEqual(len(self.origin.calls), 0)
+
+    def test_generic_acceptance_probe_with_second_site(self):
+        root = Path(__file__).resolve().parents[1]
+        bundle = Path(self.tmp.name) / "eventhouse-bundle"
+        state = Path(self.tmp.name) / "eventhouse-state"
+        gateway_state = Path(self.tmp.name) / "eventhouse-gateway"
+        build_bundle(root / "examples/eventhouse/site.json", bundle)
+        mirror = start_server(MirrorServer(
+            ("127.0.0.1", 0), bundle, state_dir=state,
+            require_bundle=True,
+        ))
+        self.addCleanup(mirror.server_close)
+        self.addCleanup(mirror.shutdown)
+        gateway = start_server(GatewayServer(
+            ("127.0.0.1", 0),
+            f"http://127.0.0.1:{self.origin.server_port}",
+            f"http://127.0.0.1:{mirror.server_port}",
+            gateway_state,
+            set(json.loads((bundle / "bundle.json").read_text())["canary_paths"]),
+        ))
+        self.addCleanup(gateway.server_close)
+        self.addCleanup(gateway.shutdown)
+        result = run_probe(
+            f"http://127.0.0.1:{gateway.server_port}", bundle,
+            gateway_state / "gateway.sqlite3", state / "evidence.sqlite3",
+        )
+        self.assertTrue(result["ok"])
+        self.assertTrue(result["distinct_mirror_sessions"])
+        self.assertGreater(result["linked_mirror_events"], 0)
+        with self.assertRaises(ValueError):
+            _local_base("https://example.com")
 
     def test_only_local_upstreams_are_accepted(self):
         with self.assertRaises(ValueError):

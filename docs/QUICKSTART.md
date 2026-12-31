@@ -62,6 +62,8 @@ docker compose ps
 docker compose logs --tail=50 mirror
 ```
 
+入口边界的本机复用验收见 [受控探针](ACCEPTANCE.md)。
+
 生产入口仍需由使用者配置明确诱饵命中、会话固定和原站凭据剥离。预览转发容器仅供本机验收，生产入口应连接隔离网络并由业务方实现分流；Docker 部署本身不会自动修改现有业务路由。参考 [部署说明](DEPLOYMENT.md) 与 [管理侧变更](CONTROL.md)。
 
 ## 给 coding agent 的交付清单
