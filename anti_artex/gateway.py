@@ -434,6 +434,12 @@ class GatewayHandler(BaseHTTPRequestHandler):
             "destination": decision.destination,
             "route_reason": decision.reason,
             "routing_mode": routing_mode,
+            "mirror_sid_sha256": (
+                hashlib.sha256(mirror_cookie.encode()).hexdigest()
+                if decision.destination == "mirror"
+                and (mirror_cookie := self.server.state.mirror_cookie(sid))
+                else None
+            ),
             "status": status,
             "request_sha256": hashlib.sha256(body or b"").hexdigest(),
             "response_sha256": hashlib.sha256(data).hexdigest(),

@@ -1,4 +1,5 @@
 import json
+import sqlite3
 import tempfile
 import threading
 import unittest
@@ -12,6 +13,7 @@ from anti_artex.mirror_builder import build
 from anti_artex.mirror_server import MirrorServer
 
 from anti_artex.gateway import GatewayServer, upstream_url, verify_evidence
+from anti_artex.trace_report import build_report
 
 
 MIRROR_SID = "a" * 32
@@ -193,6 +195,25 @@ class GatewayTests(unittest.TestCase):
         )
         self.assertTrue(valid)
         self.assertEqual(count, 4)
+        report = build_report(
+            Path(self.tmp.name) / "integration-state" / "gateway.sqlite3",
+            mirror_dir / "state" / "evidence.sqlite3",
+        )
+        self.assertEqual(report["gateway_chain"]["count"], 4)
+        linked = [item for item in report["sessions"]
+                  if item["mirror_session_sha256"]]
+        self.assertEqual(len(linked), 1)
+        self.assertEqual(len(linked[0]["mirror_events"]), 3)
+        self.assertTrue(all("user_agent" not in item for item in
+                            linked[0]["mirror_events"]))
+        with sqlite3.connect(Path(self.tmp.name) / "integration-state" /
+                             "gateway.sqlite3") as db:
+            db.execute("UPDATE evidence SET event_json='{}' WHERE id=1")
+        with self.assertRaisesRegex(ValueError, "chain verification failed"):
+            build_report(
+                Path(self.tmp.name) / "integration-state" / "gateway.sqlite3",
+                mirror_dir / "state" / "evidence.sqlite3",
+            )
 
     def test_user_agent_alone_does_not_redirect(self):
         status, _, body = self.get("/normal", {"User-Agent": "ARTEX-worker/1.0"})
