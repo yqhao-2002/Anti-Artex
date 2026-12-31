@@ -87,7 +87,10 @@ class BuildPlanTests(unittest.TestCase):
             def __init__(self):
                 self.context = None
 
-            def propose(self, context):
+            def propose_site(self, context):
+                return {"edits": [], "new_files": []}
+
+            def propose_plan(self, context):
                 self.context = context
                 return {
                     "field_values": {
@@ -106,7 +109,7 @@ class BuildPlanTests(unittest.TestCase):
 
         agent = Agent()
         bundle = self.root / "bundle"
-        build_bundle(ROOT / "examples/lanport/site.json", bundle, agent=agent)
+        build_bundle(ROOT / "examples/lanport/site.json", bundle, builder=agent)
         self.assertNotIn("real-secret", repr(agent.context))
         self.assertNotIn("Authorization", repr(agent.context))
         meta = validate_bundle(bundle)

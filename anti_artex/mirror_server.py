@@ -6,7 +6,8 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, unquote
-from .scenario import AnthropicChoiceClient, ScenarioStore
+from .control import ControlReader
+from .scenario import ScenarioStore
 from .site_bundle import validate_bundle
 from .contracts import FictionalAttachmentProvider
 import argparse
@@ -332,18 +333,20 @@ class MirrorServer(ThreadingHTTPServer):
     def __init__(
         self, address, mirror_dir,
         attachment_provider: FictionalAttachmentProvider | None = None,
-        model_client=None,
         state_dir=None,
         require_bundle=False,
+        control_dir=None,
     ):
         self.mirror_dir = Path(mirror_dir).resolve()
         self.bundle_meta = validate_bundle(self.mirror_dir) if require_bundle else None
         self.site_dir = self.mirror_dir / "site"
-        self.state_dir = Path(state_dir).resolve() if state_dir else self.mirror_dir / "state"
-        self.scenario = ScenarioStore(
-            self.state_dir / "evidence.sqlite3",
-            model_client if model_client is not None else AnthropicChoiceClient.from_env(),
+        if control_dir is not None and self.bundle_meta is None:
+            raise ValueError("Control snapshots require a validated bundle")
+        self.control = ControlReader(
+            control_dir, self.bundle_meta["build_id"] if self.bundle_meta else "",
         )
+        self.state_dir = Path(state_dir).resolve() if state_dir else self.mirror_dir / "state"
+        self.scenario = ScenarioStore(self.state_dir / "evidence.sqlite3")
         self.fake_api = FakeAPI(
             self.mirror_dir / "manifest.json",
             self.state_dir / "mock.sqlite3",
@@ -385,6 +388,7 @@ class MirrorHandler(BaseHTTPRequestHandler):
                     query_keys=audit["query_keys"],
                     query_size=audit["query_size"],
                     query_hash=audit["query_hash"],
+                    control_revision=audit["control_revision"],
                 )
             except (OSError, sqlite3.Error):
                 status, payload, content_type = 503, b"Evidence unavailable", "text/plain"
@@ -405,6 +409,7 @@ class MirrorHandler(BaseHTTPRequestHandler):
 
     def _request(self):
         self._audit = None
+        self._control = None
         sid, new = self._sid()
         raw_path = urlparse(self.path).path
         path = unquote(raw_path)
@@ -414,10 +419,15 @@ class MirrorHandler(BaseHTTPRequestHandler):
             return self._send(503, b"Evidence unavailable", "text/plain")
         raw_query = urlparse(self.path).query
         query = raw_query[:1024]
+        try:
+            self._control = self.server.control.read()
+        except (OSError, ValueError, json.JSONDecodeError):
+            return self._send(503, b"Control snapshot unavailable", "text/plain")
         self._audit = {
             "sid": sid,
             "snapshot": snapshot,
             "path": path,
+            "control_revision": self._control["revision"] if self._control else 0,
             "query_keys": [part.partition("=")[0][:64] for part in query.split("&")[:16] if part],
             "query_size": len(raw_query),
             "query_hash": hashlib.sha256(raw_query.encode()).hexdigest(),
@@ -426,6 +436,8 @@ class MirrorHandler(BaseHTTPRequestHandler):
         }
         if ".." in Path(path).parts or "\x00" in path:
             return self._send(400, b"Bad request", "text/plain", sid if new else None)
+        if path == "/control" or path.startswith(("/control/", "/_control/")):
+            return self._send(404, b"Not found", "text/plain", sid if new else None)
         if path.startswith("/api/") or path == "/graphql":
             body = None
             if self.command in ("POST", "PUT", "PATCH"):
@@ -443,6 +455,13 @@ class MirrorHandler(BaseHTTPRequestHandler):
             status, result = self.server.fake_api.handle(self.command, path, sid, body)
             if path == EXPORT_BASE and status == 200:
                 result = self.server.scenario.catalog_view(result, snapshot.action)
+            if self.command == "GET" and status == 200 and self._control:
+                key = "GET " + path
+                session_values = self._control["session_responses"].get(sid, {})
+                if key in session_values:
+                    result = session_values[key]
+                elif key in self._control["site_responses"]:
+                    result = self._control["site_responses"][key]
             payload = json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode()
             extra = []
             match = EXPORT_DOWNLOAD.fullmatch(path)
@@ -461,15 +480,19 @@ class MirrorHandler(BaseHTTPRequestHandler):
         candidate = (self.server.site_dir / relative).resolve()
         if candidate.is_dir():
             candidate = candidate / "index.html"
+            relative = relative / "index.html"
         if not candidate.is_relative_to(self.server.site_dir):
             return self._send(400, b"Bad request", "text/plain", sid if new else None)
-        if not candidate.is_file():
-            if not relative.suffix:
-                candidate = self.server.site_dir / "index.html"
-            if not candidate.is_file():
-                return self._send(404, b"Not found", "text/plain", sid if new else None)
-        data = candidate.read_bytes()
-        mime = mimetypes.guess_type(candidate.name)[0] or "application/octet-stream"
+        pages = self._control["site_pages"] if self._control else {}
+        overlay = pages.get(relative.as_posix())
+        if not candidate.is_file() and overlay is None and not relative.suffix:
+            candidate = self.server.site_dir / "index.html"
+            relative = Path("index.html")
+            overlay = pages.get("index.html")
+        if overlay is None and not candidate.is_file():
+            return self._send(404, b"Not found", "text/plain", sid if new else None)
+        data = overlay.encode() if overlay is not None else candidate.read_bytes()
+        mime = mimetypes.guess_type(relative.name)[0] or "application/octet-stream"
         if mime.startswith(("text/", "application/javascript", "image/svg+xml")):
             mime += "; charset=utf-8"
         return self._send(200, data, mime, sid if new else None)
@@ -497,10 +520,12 @@ def main():
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--state-dir", help="Writable state directory outside a read-only bundle")
     parser.add_argument("--require-bundle", action="store_true")
+    parser.add_argument("--control-dir", help="Read-only published management snapshots")
     args = parser.parse_args()
     server = MirrorServer(
         (args.host, args.port), args.mirror,
         state_dir=args.state_dir, require_bundle=args.require_bundle,
+        control_dir=args.control_dir,
     )
     print(f"Mirror listening on {args.host}:{server.server_port}", flush=True)
     server.serve_forever()

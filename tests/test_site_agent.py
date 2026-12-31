@@ -12,6 +12,11 @@ ROOT = Path(__file__).resolve().parents[1]
 CONFIG = ROOT / "examples/lanport/site.json"
 
 
+class SiteAgentBase:
+    def propose_plan(self, context):
+        return {"field_values": {}, "review_candidates": []}
+
+
 class SiteAgentTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -19,10 +24,10 @@ class SiteAgentTests(unittest.TestCase):
         self.root = Path(self.tmp.name)
 
     def test_coding_agent_builds_page_form_script_and_fake_workflow(self):
-        class Agent:
+        class Agent(SiteAgentBase):
             model = "test-coding-agent"
 
-            def propose(self, context):
+            def propose_site(self, context):
                 assert context["files"]
                 assert any(item["method"] == "POST" and
                            item["path"] == "/api/v1/shipments"
@@ -60,7 +65,7 @@ class SiteAgentTests(unittest.TestCase):
                 }
 
         bundle = self.root / "bundle"
-        build_bundle(CONFIG, bundle, site_agent=Agent())
+        build_bundle(CONFIG, bundle, builder=Agent())
         meta = validate_bundle(bundle)
         self.assertEqual(meta["site_agent_status"], "applied")
         report = json.loads((bundle / "construction_report.json").read_text())
@@ -86,11 +91,11 @@ class SiteAgentTests(unittest.TestCase):
             self.assertTrue(json.load(response)["id"].startswith("FAKE-"))
 
     def test_agent_repairs_unknown_route_after_validation_feedback(self):
-        class Agent:
+        class Agent(SiteAgentBase):
             def __init__(self):
                 self.calls = 0
 
-            def propose(self, context):
+            def propose_site(self, context):
                 self.calls += 1
                 if self.calls == 1:
                     return {"new_files": [{
@@ -105,7 +110,7 @@ class SiteAgentTests(unittest.TestCase):
 
         agent = Agent()
         bundle = self.root / "repaired"
-        build_bundle(CONFIG, bundle, site_agent=agent)
+        build_bundle(CONFIG, bundle, builder=agent)
         report = json.loads((bundle / "construction_report.json").read_text())
         self.assertEqual(report["attempts"], 2)
         self.assertEqual(agent.calls, 2)
@@ -113,11 +118,11 @@ class SiteAgentTests(unittest.TestCase):
         self.assertTrue((bundle / "site/workflow.js").is_file())
 
     def test_unknown_api_and_external_url_are_rejected_before_publish(self):
-        class Agent:
+        class Agent(SiteAgentBase):
             def __init__(self, content):
                 self.content = content
 
-            def propose(self, context):
+            def propose_site(self, context):
                 return {"edits": [], "new_files": [{
                     "path": "extra.js", "content": self.content,
                 }]}
@@ -128,7 +133,7 @@ class SiteAgentTests(unittest.TestCase):
         ]:
             output = self.root / name
             with self.assertRaisesRegex(ValueError, message):
-                build_bundle(CONFIG, output, site_agent=Agent(content))
+                build_bundle(CONFIG, output, builder=Agent(content))
             self.assertFalse(output.exists())
 
 

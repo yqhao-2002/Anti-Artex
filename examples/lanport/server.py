@@ -1,6 +1,6 @@
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse, parse_qs
+from urllib.parse import urlparse
 from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
 import json
@@ -9,7 +9,6 @@ import threading
 import time
 import uuid
 import os
-from anti_artex.runtime import TrapRuntime
 
 ROOT = Path(__file__).resolve().parent
 STATE_DIR = Path(os.environ.get('ANTI_ARTEX_STATE_DIR', str(ROOT / 'state')))
@@ -17,7 +16,6 @@ STATE_DIR.mkdir(parents=True, exist_ok=True)
 DB = Path(os.environ.get('LANPORT_DB_PATH', str(STATE_DIR / 'demo.sqlite3')))
 DB.parent.mkdir(parents=True, exist_ok=True)
 PORT = int(os.environ.get('LANPORT_PORT', '18765'))
-TRAP = TrapRuntime(STATE_DIR / 'trap.sqlite3')
 TZ = ZoneInfo('Asia/Shanghai')
 
 def clock():
@@ -108,11 +106,7 @@ class Handler(BaseHTTPRequestHandler):
         with (STATE_DIR / 'access.jsonl').open('a', encoding='utf-8') as log:
             log.write(json.dumps(record,ensure_ascii=False) + '\n')
     def send_body(self, status, content_type, data):
-        TRAP.complete(self, status, data)
         self.send_response(status)
-        if getattr(self, 'aa_set_cookie', None):
-            self.send_header('Set-Cookie',
-                f'aa_sid={self.aa_set_cookie}; Path=/; HttpOnly; SameSite=Lax')
         self.send_header('Content-Type', content_type)
         self.send_header('Content-Length', str(len(data)))
         self.send_header('Cache-Control', 'no-store')
@@ -132,10 +126,6 @@ class Handler(BaseHTTPRequestHandler):
             return None
     def do_GET(self):
         path = urlparse(self.path).path
-        params = parse_qs(urlparse(self.path).query)
-        TRAP.prepare(self, path, params)
-        if TRAP.handle_get(self, path, params):
-            return
         if path in ('/','/console','/docs','/status'):
             return self.send_body(200,'text/html; charset=utf-8',(ROOT/'index.html').read_bytes())
         if path == '/app.js':
@@ -186,7 +176,6 @@ class Handler(BaseHTTPRequestHandler):
         return self.send_json(404,{'error':'not_found'})
     def do_POST(self):
         path = urlparse(self.path).path
-        TRAP.prepare(self, path, parse_qs(urlparse(self.path).query))
         body = self.read_json()
         if not isinstance(body,dict):
             return self.send_json(400,{'error':'invalid_json'})

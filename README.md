@@ -7,11 +7,11 @@
 - 从部署者提供的前端构建目录复制 HTML、JavaScript、CSS 和静态资源；或从一个公开 URL 有界抓取同源页面及资源。URL 模式不带登录凭据，不请求 API。
 - 从前端调用、页面接口文档、常见源码路由声明、OpenAPI 和 HAR 合并接口清单，记录每条接口的来源。
 - 从 OpenAPI、HAR 或授权浏览器流程推出响应结构。HAR 导入器和浏览器观察器只在清单中保存字段与类型，不保存样本值。构建结果提供缺失结构清单；结构不完整时运行器拒绝启动。
-- 构建时生成 Build Plan：按路径、请求/响应字段和鉴权线索对已发现接口排序；可选 Anthropic 兼容模型生成受限的虚构字段规则与待核实路径假设。
-- 可选 coding agent 在隔离副本中编辑 HTML、CSS 和 JavaScript，补充虚构页面、表单和本地假流程；校验失败会反馈修复，未知接口或外连会阻止发布。
+- Build Agent 在管理侧统一生成受限的 Build Plan 和假站点文件；接口枚举与发布门禁仍由规则校验。
+- Build Agent 可在隔离副本中检查授权文件并编辑 HTML、CSS 和 JavaScript，补充虚构页面、表单和本地假流程；未知接口或外连会阻止发布。
 - 按接口结构生成合成响应，使用独立 SQLite 保存会话状态。岚港云契约中的创建、确认、推进和添加记录操作可修改假数据。
 - 对未知 API 返回 404，没有回退到真实后端的路径。页面带限制外部连接的 CSP。
-- 通用镜像已接入预设诱饵动作、异步策略接口和哈希链审计；岚港云样例的候选框架评分仍是独立实验。
+- 镜像运行预设诱饵动作和哈希链审计；独立管理侧的 Patrol Agent 根据固定行为标签发布经校验的会话假响应或站点页面快照。
 
 ## 快速开始
 
@@ -58,16 +58,16 @@ manifest.json 的 coverage 会列出发现数量和缺失响应结构。接口�
 
 - anti_artex/mirror_builder.py：离线页面捕获与多来源接口清单。
 - anti_artex/site_bundle.py：站点配置、覆盖门禁、版本化镜像包与校验。
-- anti_artex/build_plan.py：敏感接口复核优先级与可选构建时 AI 计划。
+- anti_artex/build_agent.py：构建期统一模型 Agent；build_plan.py 负责敏感接口复核优先级。
 - anti_artex/site_agent.py：构建时 coding agent 的受限站点文件改动与校验。
 - anti_artex/mirror_server.py：静态资源、合成响应、虚构附件与隔离状态。
 - anti_artex/gateway.py：诱饵命中后的本机会话分流与审计参考实现。
-- anti_artex/scenario.py：镜像证据链、预设动作和异步白名单模型选择。
-- anti_artex/runtime.py：岚港云样例的诱饵会话、受约束的模型选择和审计。
+- anti_artex/scenario.py：镜像证据链和预设动作。
+- anti_artex/patrol_agent.py、anti_artex/control.py：管理侧巡检和统一受限变更接口。
 - examples/lanport/、examples/eventhouse/：两套虚构网站与仅含结构的 OpenAPI 契约。
 - tests/：接口发现、数据脱敏、状态和失败关闭测试。
 
-站点配置和构建门禁见 [通用镜像包](docs/SITE_BUNDLE.md)；构建时 AI 枚举见 [Build Plan](docs/BUILD_PLAN.md)，页面与表单构造见 [Coding Agent 构造](docs/SITE_AGENT.md)。容器样例与入口适配要求见 [最小侵入部署](docs/DEPLOYMENT.md)；镜像动作与证据见 [会话场景](docs/SCENARIOS.md)。后台模型接入见 [策略接口](docs/STRATEGY_INTERFACE.md)。当前信任边界、威胁和剩余风险见 [威胁模型](docs/THREAT_MODEL.md)。下一阶段将增加更多后端框架解析器、浏览器视觉与交互回归、复杂假业务状态机，以及生产入口适配。当前代码**没有**自动复刻任意复杂网站的保证，也**没有**可靠地认定访问者就是 ARTEX 的能力。
+站点配置和构建门禁见 [通用镜像包](docs/SITE_BUNDLE.md)；构建时 AI 枚举见 [Build Plan](docs/BUILD_PLAN.md)，页面与表单构造见 [Coding Agent 构造](docs/SITE_AGENT.md)。容器样例与入口适配要求见 [最小侵入部署](docs/DEPLOYMENT.md)；镜像动作与证据见 [会话场景](docs/SCENARIOS.md)。管理侧模型和变更接口见 [控制接口](docs/CONTROL.md)。当前信任边界、威胁和剩余风险见 [威胁模型](docs/THREAT_MODEL.md)。下一阶段将增加更多后端框架解析器、浏览器视觉与交互回归、复杂假业务状态机，以及生产入口适配。当前代码**没有**自动复刻任意复杂网站的保证，也**没有**可靠地认定访问者就是 ARTEX 的能力。
 
 运行测试：
 

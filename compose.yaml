@@ -9,6 +9,7 @@ services:
     volumes:
       - ${ANTI_ARTEX_BUNDLE_DIR:-./work/lanport-bundle}:/bundle:ro
       - mirror_state:/state
+      - control_versions:/control:ro
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -18,9 +19,38 @@ services:
     networks:
       - decoy
 
+  patrol:
+    image: anti-artex-mirror:local
+    build: .
+    profiles: ["management"]
+    restart: unless-stopped
+    read_only: true
+    command: ["python", "-m", "anti_artex.patrol_agent", "--bundle", "/bundle", "--evidence", "/state/evidence.sqlite3", "--control-dir", "/control", "--poll-seconds", "5"]
+    environment:
+      ANTI_ARTEX_PATROL_MODEL_BASE_URL: ${ANTI_ARTEX_PATROL_MODEL_BASE_URL:-}
+      ANTI_ARTEX_PATROL_MODEL_TOKEN: ${ANTI_ARTEX_PATROL_MODEL_TOKEN:-}
+      ANTI_ARTEX_PATROL_MODEL_NAME: ${ANTI_ARTEX_PATROL_MODEL_NAME:-}
+      ANTI_ARTEX_PATROL_MODEL_MAX_TOKENS: ${ANTI_ARTEX_PATROL_MODEL_MAX_TOKENS:-8192}
+    volumes:
+      - ${ANTI_ARTEX_BUNDLE_DIR:-./work/lanport-bundle}:/bundle:ro
+      - mirror_state:/state:ro
+      - control_versions:/control
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 128
+    mem_limit: 256m
+    networks:
+      - management
+
 networks:
+  management:
   decoy:
     internal: true
 
 volumes:
+  control_versions:
   mirror_state:

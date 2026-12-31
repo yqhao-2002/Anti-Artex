@@ -1,6 +1,6 @@
 # Coding Agent 构造假镜像网站
 
-构建器先按规则复制授权前端、合并接口清单并检查响应结构，再让可选的 coding agent 修改**隔离暂存目录**中的页面。Agent 读取站点文件的有界片段和已确认接口，返回结构化文件改动；构建器负责应用、校验和发布。运行中的蜜罐不依赖这个构建模型。
+构建器先按规则复制授权前端、合并接口清单并检查响应结构，再让可选的 coding agent 修改**隔离暂存目录**中的页面。Agent 读取授权站点文件索引、按需追加检查有界片段和已确认接口，返回结构化文件改动；构建器负责应用、校验和发布。运行中的蜜罐不依赖这个构建模型。
 
 ## 启用
 
@@ -12,10 +12,10 @@
     export ANTI_ARTEX_BUILD_MODEL_THINKING=disabled
     export ANTI_ARTEX_BUILD_MODEL_EFFORT=low
     # 从私有配置向进程提供 ANTI_ARTEX_BUILD_MODEL_TOKEN
-    python3 -m anti_artex.site_bundle build --config examples/eventhouse/site.json --output work/eventhouse-ai --ai --construct-ai
+    python3 -m anti_artex.site_bundle build --config examples/eventhouse/site.json --output work/eventhouse-ai --agent
     python3 -m anti_artex.site_bundle validate --bundle work/eventhouse-ai
 
-`--ai` 生成受限 Build Plan；`--construct-ai` 让 Agent 编辑静态网站。两者可独立使用，也已用 GLM-5.3 组合构建验证。上述输出与思考参数是这次 GLM-5.3 验证所用配置；其他网关只设置它支持的选项。每次选择一个新的输出目录。模型输出只用于构建阶段，镜像仍从本地假接口和隔离会话状态应答。
+`--agent` 使用同一个 Build Agent 完成受限 Build Plan 与静态网站构造。先前已用 GLM-5.3 分别验证两项能力；整合后的入口仍需在目标模型上复测。上述输出与思考参数是这次 GLM-5.3 验证所用配置；其他网关只设置它支持的选项。每次选择一个新的输出目录。模型输出只用于构建阶段，镜像仍从本地假接口和隔离会话状态应答。
 
 ## 构造与门禁
 

@@ -14,16 +14,16 @@ Build Plan 是镜像包的构建时文件 `build_plan.json`。它列出已发现
 
 ## 构建时 coding agent
 
-使用 `--ai` 时，构建器向 Anthropic 兼容的模型服务发送有限的 Build Plan 上下文：站点标识、归一化路径、方法、发现来源、优先级、字段名与类型。它不发送原始 HAR、请求值、Cookie、Authorization、用户资料或源码正文。页面和接口名称作为不可信数据处理。
+使用 `--agent` 时，构建器向 Anthropic 兼容的模型服务发送有限的 Build Plan 上下文：站点标识、归一化路径、方法、发现来源、优先级、字段名与类型。它不发送原始 HAR、请求值、Cookie、Authorization、用户资料或源码正文。页面和接口名称作为不可信数据处理。
 
 模型只提议两类 JSON 内容：
 
 - `field_values`：已发现字符串字段的虚构文案。编译器检查字段白名单、长度、虚构前缀和内容；`{hex6}` 可产生随会话与路径稳定的后缀。ID、时间、邮件、令牌和路径类字段仍由固定规则处理；构建器还静态查找前端 JS 中参与相等比较的字段，并保护 state、status、severity、kind 等控制字段，避免 AI 文案破坏筛选与按钮判断。
 - `review_candidates`：引用已发现的非诱饵中高优先级路径提出的新接口假设。候选带 `unverified_ai_hypothesis` 状态，不自动加入运行时。
 
-模型提议先经过校验，再写进镜像包的 `build_plan.json` 和 `manifest.json` 的受限数据配置。假响应仍由确定性生成器和独立 SQLite 会话状态提供。模型出错或输出不可解析时，`--ai` 构建失败且不会发布半成品；不使用 `--ai` 时生成纯规则版 Build Plan。
+模型提议先经过校验，再写进镜像包的 `build_plan.json` 和 `manifest.json` 的受限数据配置。假响应仍由确定性生成器和独立 SQLite 会话状态提供。模型出错或输出不可解析时，`--agent` 构建失败且不会发布半成品；不使用 `--agent` 时生成纯规则版 Build Plan。
 
-当前 agent 是受约束的计划生成器，尚未自动修改前端文件或复制任意业务状态机。它不能单凭接口名证明某条未发现路径存在。
+同一个 Build Agent 也可检查授权站点文件并提出受限页面改动；它不能单凭接口名证明某条未发现路径存在，也不会生成任意后端状态机。
 
 ## 运行
 
@@ -32,8 +32,8 @@ Build Plan 是镜像包的构建时文件 `build_plan.json`。它列出已发现
     export ANTI_ARTEX_BUILD_MODEL_BASE_URL=https://model.example.invalid
     export ANTI_ARTEX_BUILD_MODEL_NAME=your-open-model
     export ANTI_ARTEX_BUILD_MODEL_TOKEN=...
-    python3 -m anti_artex.site_bundle build --ai --config examples/lanport/site.json --output work/lanport-ai-bundle
+    python3 -m anti_artex.site_bundle build --agent --config examples/lanport/site.json --output work/lanport-ai-bundle
 
-也可沿用 `ANTI_ARTEX_MODEL_BASE_URL/NAME/TOKEN`。私网 HTTP 需显式设置 `ANTI_ARTEX_ALLOW_PRIVATE_HTTP_MODEL=1`。令牌只从环境读取，不写入仓库或包。每次构建使用新的输出目录；`python3 -m anti_artex.site_bundle validate --bundle <目录>` 可校验产物。
+私网 HTTP 需显式设置 `ANTI_ARTEX_BUILD_MODEL_ALLOW_PRIVATE_HTTP=1`。令牌只从环境读取，不写入仓库或包。每次构建使用新的输出目录；`python3 -m anti_artex.site_bundle validate --bundle <目录>` 可校验产物。
 
 岚港云本次真实模型构建结果见 [枚举报告](BUILD_PLAN_REPORT.md)。

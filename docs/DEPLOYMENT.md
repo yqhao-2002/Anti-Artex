@@ -17,7 +17,7 @@
     docker compose up --build -d
     curl -i http://127.0.0.1:18769/api/v1/internal/exports
 
-compose.yaml 默认只读挂载 work/lanport-bundle 到 /bundle，独立状态卷挂载到 /state。部署其他授权站点时，先构建该站点的镜像包，再设置 ANTI_ARTEX_BUNDLE_DIR 为包的绝对路径。Dockerfile 只包含通用运行器，不打包岚港云或业务源码。容器启动时校验包内资源摘要与接口覆盖；版本切换应使用新的包目录。
+compose.yaml 默认只读挂载 work/lanport-bundle 到 /bundle，状态卷挂载到 /state，管理快照卷只读挂载到镜像的 /control。部署其他授权站点时，先构建该站点的镜像包，再设置 ANTI_ARTEX_BUNDLE_DIR 为包的绝对路径。Dockerfile 只包含通用运行器，不打包岚港云或业务源码。容器启动时校验包内资源摘要与接口覆盖；版本切换应使用新的包目录。
 
 样例只绑定本机回环地址。容器以非 root 运行，使用只读文件系统、独立状态卷及内部 Docker 网络。接入已有入口时，应使入口可访问镜像网络，并保持镜像不能主动访问生产网。端口冲突时修改 compose.yaml 的宿主机端口。
 
@@ -33,4 +33,8 @@ compose.yaml 默认只读挂载 work/lanport-bundle 到 /bundle，独立状态�
 
 资料接口的输入边界和业务方 provider 契约见 [附件接口与边界](ATTACHMENTS.md)。管理端上传服务尚未实现，也不暴露在公开镜像端口。
 
-镜像会话证据写在独立状态卷的 evidence.sqlite3 中，模型配置与审计核验见 [会话场景](SCENARIOS.md)。
+镜像会话证据写在独立状态卷的 evidence.sqlite3 中。巡检 Agent 以独立的管理 profile 运行，不与镜像共用网络，没有公开端口。设置 `ANTI_ARTEX_PATROL_MODEL_BASE_URL/NAME/TOKEN` 后启动：
+
+    docker compose --profile management up --build -d
+
+管理容器只读挂载证据与镜像包，可写挂载控制快照卷；镜像对控制卷只有只读权限。令牌只提供给管理容器。模型和统一变更接口见 [控制接口](CONTROL.md)，审计核验见 [会话场景](SCENARIOS.md)。
