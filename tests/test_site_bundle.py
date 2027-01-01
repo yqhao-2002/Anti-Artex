@@ -2,6 +2,7 @@ import json
 import tempfile
 import threading
 import unittest
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -88,6 +89,42 @@ class SiteBundleTests(unittest.TestCase):
         self.assertTrue((state / "evidence.sqlite3").is_file())
         self.assertFalse((other / "state").exists())
 
+    def test_declared_api_outside_api_prefix_uses_fake_handler(self):
+        config = self.make_site()
+        spec = json.loads(config.read_text())
+        spec["required_routes"] = [{"method": "GET", "path": "/v2/accounts"}]
+        spec["api_prefixes"] = ["/api/", "/v2/"]
+        config.write_text(json.dumps(spec))
+        (self.root / "other-site" / "app.js").write_text("fetch('/v2/accounts');")
+        contract = self.root / "other-openapi.json"
+        data = json.loads(contract.read_text())
+        data["paths"]["/v2/accounts"] = data["paths"].pop("/api/v1/ping")
+        contract.write_text(json.dumps(data))
+        bundle = self.root / "nonstandard-route-bundle"
+        build_bundle(config, bundle)
+        server = MirrorServer(("127.0.0.1", 0), bundle, require_bundle=True)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, 3)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        base = f"http://127.0.0.1:{server.server_port}"
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(base + "/v2/accounts", timeout=5) as response:
+            self.assertEqual(response.status, 200)
+            self.assertEqual(response.headers.get_content_type(), "application/json")
+            self.assertIn("status", json.load(response))
+        request = urllib.request.Request(base + "/v2/accounts", data=b"{}")
+        with self.assertRaises(urllib.error.HTTPError) as error:
+            opener.open(request, timeout=5)
+        self.assertEqual(error.exception.code, 404)
+        with self.assertRaises(urllib.error.HTTPError) as error:
+            opener.open(base + "/v2/unlisted", timeout=5)
+        self.assertEqual(error.exception.code, 404)
+        with self.assertRaises(urllib.error.HTTPError) as error:
+            opener.open(base + "/v2", timeout=5)
+        self.assertEqual(error.exception.code, 404)
+
     def test_missing_response_schema_does_not_publish_bundle(self):
         config = self.make_site(with_contract=False)
         output = self.root / "incomplete"
@@ -108,6 +145,14 @@ class SiteBundleTests(unittest.TestCase):
         config.write_text(json.dumps(spec))
         with self.assertRaisesRegex(ValueError, "Required route not discovered"):
             build_bundle(config, self.root / "bad-required")
+
+    def test_api_prefix_cannot_cover_whole_site(self):
+        config = self.make_site()
+        spec = json.loads(config.read_text())
+        spec["api_prefixes"] = ["/"]
+        config.write_text(json.dumps(spec))
+        with self.assertRaisesRegex(ValueError, "API prefixes"):
+            build_bundle(config, self.root / "wide-prefix")
 
     def test_bundle_file_change_is_rejected_at_startup(self):
         output = self.root / "bundle"

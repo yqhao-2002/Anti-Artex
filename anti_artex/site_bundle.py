@@ -24,6 +24,7 @@ INPUT_KEYS = {
     "format_version", "site_id", "source_dir", "url", "site_origin",
     "source_code", "openapi", "har", "browser_inventory", "max_pages",
     "canary_paths", "required_routes", "fake_data", "mock_actions",
+    "api_prefixes",
 }
 FAKE_POLICY = {
     "mode": "schema_generated",
@@ -55,6 +56,14 @@ def _canary(value: str) -> str:
         raise ValueError("Canary paths must be exact absolute paths")
     if "?" in value or "#" in value or "//" in value or "{" in value:
         raise ValueError(f"Invalid canary path: {value}")
+    return value
+
+
+def _api_prefix(value: str) -> str:
+    if (not isinstance(value, str)
+            or not re.fullmatch(r"/(?:[A-Za-z0-9._~-]+/)+", value)
+            or any(part in (".", "..") for part in value.split("/"))):
+        raise ValueError("API prefixes must be absolute directory paths")
     return value
 
 
@@ -92,6 +101,10 @@ def load_spec(path: Path) -> dict:
     if not isinstance(paths, list) or not paths:
         raise ValueError("canary_paths must be a nonempty list")
     spec["canary_paths"] = sorted({_canary(item) for item in paths})
+    prefixes = spec.get("api_prefixes", ["/api/"])
+    if not isinstance(prefixes, list) or not prefixes:
+        raise ValueError("api_prefixes must be a nonempty list")
+    spec["api_prefixes"] = sorted({_api_prefix(item) for item in prefixes})
     required = spec.get("required_routes", [])
     if not isinstance(required, list):
         raise ValueError("required_routes must be a list")
@@ -178,6 +191,10 @@ def validate_bundle(bundle: Path) -> dict:
     coverage = _json(bundle / "coverage.json")
     if manifest.get("format_version") != 1 or coverage != manifest.get("coverage"):
         raise ValueError("Bundle coverage does not match manifest")
+    prefixes = manifest.get("api_prefixes", ["/api/"])
+    if (not isinstance(prefixes, list) or not prefixes
+            or any(_api_prefix(prefix) != prefix for prefix in prefixes)):
+        raise ValueError("Bundle has invalid API prefixes")
     if coverage.get("missing_response_schema"):
         raise ValueError("Bundle contains uncovered response schemas")
     if not (bundle / "site" / "index.html").is_file():
@@ -252,6 +269,7 @@ def build_bundle(config: Path, output: Path,
                 json.dumps(construction, ensure_ascii=False, indent=2),
                 encoding="utf-8",
             )
+        manifest["api_prefixes"] = spec["api_prefixes"]
         _check_routes(spec, manifest)
         plan = create_build_plan(
             manifest, spec["site_id"], builder,

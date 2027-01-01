@@ -19,7 +19,7 @@ python3 -m anti_artex.scaffold init \
 - `README.md`：该项目的具体命令。
 - `AGENTS.md`：交给 coding agent 的边界和验收要求。
 
-请在 `required_routes` 填写业务方确认必须覆盖的关键接口。模型猜测的路径不能代替授权契约。
+请在 `required_routes` 填写业务方确认必须覆盖的关键接口。模型猜测的路径不能代替授权契约。如果业务接口不在 `/api/` 下，请在 site.json 的 `api_prefixes` 中列出 API 目录，如 `["/api/", "/v2/"]`；同一路径不得同时作为静态资源目录。
 
 ## 2. 自检、构建与验收
 

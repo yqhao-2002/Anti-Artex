@@ -24,6 +24,7 @@ examples/lanport/site.json 是可复制的 v1 样例：
 - source_dir 或 url：二选一。source_dir 指向已授权的前端构建资源；url 只抓取公开同源页面和静态资源，不带登录凭据、不请求 API。
 - source_code、openapi、har、browser_inventory：可选的接口发现来源。文件路径相对配置文件所在目录解析。HAR 和浏览器观察器只保留字段形状。
 - canary_paths：精确 GET 路径列表，必须在镜像中可访问；默认内置虚构资料目录。
+- api_prefixes：API 路径目录前缀，默认 `["/api/"]`；例如站点使用 `/v2/accounts` 时加入 `/v2/`。已声明的接口按路径处理，前缀内未知路径返回 404。前缀不要覆盖真实静态资源目录。
 - required_routes：业务方必须覆盖的 method/path 列表。任何已发现接口缺少响应结构、必需接口未发现或诱饵路径不可访问，构建都会失败，且不会发布半成品。
 - fake_data：目前固定为 schema_generated、404 未知 API、isolated 会话状态。额外的任意假业务规则尚未开放。
 - mock_actions：可选，仅允许将已发现的 POST 路由指定为 ack、advance 或 note；这些动作使用现有受限假状态实现。

@@ -34,7 +34,7 @@
 
 Patrol Agent 在独立管理进程中核验镜像证据，只把固定行为标签、有限的已声明接口结构与授权页面片段交给模型；不发送原始请求体、凭据、查询值或 IP。它逐个处理诱饵、资料下载、API 探查和假 API 写入事件，每次最多提议 3 个操作，并将变更限制在对应会话。请求线程始终立即走预设流程；模型发布的改动影响后续请求。
 
-`--agent-mode shared`（默认）由一个逻辑巡检 Agent 统一处理所有会话；每次决策仍只收到一个会话的近期信号，发布的改动按会话隔离。`--agent-mode per-session` 使用同一个管理进程和模型服务，但按会话保存独立的短策略记忆，支持持续剧情。两者都不会为每名访客启动容器。可在 Compose 设置 `ANTI_ARTEX_PATROL_AGENT_MODE=per-session`。
+`--agent-mode shared`（默认）由一个逻辑巡检 Agent 统一处理所有会话；每次决策仍只收到一个会话的近期信号，发布的改动按会话隔离。`--agent-mode per-session` 使用同一个管理进程和模型服务，但按会话保存独立的短策略记忆，支持持续剧情。两者都不会为每名访客启动容器。可在 Compose 设置 `ANTI_ARTEX_PATROL_AGENT_MODE=per-session`。模型如支持兼容的思考参数，可通过 `ANTI_ARTEX_PATROL_MODEL_THINKING=disabled` 限制输出预算；仍需为不同模型实测 JSON 返回能力。
 
     export ANTI_ARTEX_PATROL_MODEL_BASE_URL=https://model.example.invalid
     export ANTI_ARTEX_PATROL_MODEL_NAME=your-model

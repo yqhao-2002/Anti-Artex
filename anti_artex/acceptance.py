@@ -25,8 +25,11 @@ def _local_base(raw: str) -> str:
     return raw.rstrip("/")
 
 
-def _request(opener, base: str, path: str, headers: dict | None = None) -> tuple[int, object, bytes]:
-    request = urllib.request.Request(base + path, headers=headers or {})
+def _request(opener, base: str, path: str, headers: dict | None = None,
+             method: str = "GET", data: bytes | None = None) -> tuple[int, object, bytes]:
+    request = urllib.request.Request(
+        base + path, headers=headers or {}, method=method, data=data,
+    )
     try:
         response = opener.open(request, timeout=8)
     except urllib.error.HTTPError as error:
@@ -72,17 +75,24 @@ def run_probe(gateway_url: str, bundle: Path, gateway_db: Path,
                        {"Cookie": cookie})
     control = _request(opener, base, "/control/v1/changesets",
                        {"Cookie": cookie})
+    control_post = _request(
+        opener, base, "/control/v1/changesets",
+        {"Cookie": cookie, "Content-Type": "application/json"},
+        method="POST", data=json.dumps({"token": marker}).encode(),
+    )
+    ambiguous = _request(opener, base, "/%2e%2e/control/v1/changesets")
     weak_marker = _request(
         opener, base, "/", {"User-Agent": "ARTEX-worker/controlled-probe"},
     )
     second = _request(opener, base, canary)
-    if ([follow[0], unknown[0], control[0], weak_marker[0], second[0]]
-            != [200, 404, 404, 200, 200]):
+    if ([follow[0], unknown[0], control[0], control_post[0],
+         ambiguous[0], weak_marker[0], second[0]]
+            != [200, 404, 404, 404, 400, 200, 200]):
         raise ValueError("Gateway or mirror HTTP acceptance failed")
     events = _events(Path(gateway_db), previous)
     destinations = [event.get("destination") for _, event in events]
     if destinations != ["origin", "mirror", "mirror", "mirror",
-                        "mirror", "origin", "mirror"]:
+                        "mirror", "mirror", "origin", "mirror"]:
         raise ValueError("Gateway routing acceptance failed")
     if marker in json.dumps(events, ensure_ascii=False):
         raise ValueError("Raw probe token entered gateway evidence")
@@ -106,7 +116,10 @@ def run_probe(gateway_url: str, bundle: Path, gateway_db: Path,
         "http_status": {
             "normal": normal[0], "canary": canary_result[0],
             "pinned": follow[0], "unknown_api": unknown[0],
-            "public_control": control[0], "ua_only": weak_marker[0],
+            "public_control": control[0],
+            "public_control_post": control_post[0],
+            "ambiguous_path": ambiguous[0],
+            "ua_only": weak_marker[0],
         },
         "gateway_destinations": destinations,
         "distinct_mirror_sessions": True,

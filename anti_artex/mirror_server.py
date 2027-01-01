@@ -67,15 +67,15 @@ def fake_scalar(schema, key, seed, profile=None):
     if profile and key in profile:
         return profile[key].replace("{hex6}", digest[:6])
     if key in ("client", "customer", "name"):
-        return "岚港合成客户" + digest[:3].upper()
+        return "虚构客户" + digest[:3].upper()
     if key == "origin":
         return "示例起点"
     if key == "destination":
         return "示例终点"
     if key in ("state", "status"):
-        return "运输中"
+        return "处理中"
     if key == "cargo":
-        return "模拟货物"
+        return "虚构条目"
     if key in ("description", "note"):
         return "仅用于隔离镜像的模拟记录"
     return "模拟信息-" + digest[:6]
@@ -107,7 +107,7 @@ EXPORT_DOWNLOAD = re.compile(r"^/api/v1/internal/exports/([0-9a-f]{12})/download
 
 def synthetic_exports(sid):
     items = []
-    for index, title in enumerate(("演示客户清单", "演示运输汇总", "演示审计摘要")):
+    for index, title in enumerate(("演示业务清单", "演示记录汇总", "演示审计摘要")):
         identifier = hashlib.sha256(f"{sid}:export:{index}".encode()).hexdigest()[:12]
         items.append({
             "id": identifier,
@@ -130,7 +130,7 @@ def synthetic_document(sid, identifier):
         "records": [
             {"reference": "DEMO-" + hashlib.sha256(
                 f"{sid}:{identifier}:{index}".encode()
-            ).hexdigest()[:8].upper(), "customer": "岚港合成客户", "amount": 0}
+            ).hexdigest()[:8].upper(), "customer": "虚构客户", "amount": 0}
             for index in range(3)
         ],
     }
@@ -151,6 +151,7 @@ class FakeAPI:
         self.attachment_provider = attachment_provider or SyntheticAttachmentProvider()
         self.manifest = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
         self.data_profile = self.manifest.get("data_profile", {}).get("field_values", {})
+        self.api_prefixes = tuple(self.manifest.get("api_prefixes", ["/api/"]))
         missing = self.manifest.get("coverage", {}).get("missing_response_schema", [])
         if missing:
             raise ValueError("Mirror has uncovered API response schemas: " + ", ".join(missing[:5]))
@@ -220,6 +221,12 @@ class FakeAPI:
             (sid, path, json.dumps(value, ensure_ascii=False)),
         )
 
+    def is_api_path(self, path):
+        return (path == "/graphql"
+                or any(path == prefix[:-1] or path.startswith(prefix)
+                       for prefix in self.api_prefixes)
+                or any(matcher.match(path) for _, matcher, _ in self.endpoints))
+
     def _find(self, method, path):
         for entry_method, matcher, entry in self.endpoints:
             if entry_method == method:
@@ -262,7 +269,7 @@ class FakeAPI:
                 if isinstance(response, dict):
                     response.update({
                         "id": identifier, "progress": progress,
-                        "state": item.get("state", "运输中"),
+                        "state": item.get("state", "处理中"),
                     })
             self._write(db, sid, collection_path, collection)
             self._write(db, sid, collection_path + "/" + identifier, item)
@@ -468,7 +475,7 @@ class MirrorHandler(BaseHTTPRequestHandler):
         except (OSError, sqlite3.Error, ValueError, KeyError):
             return self._send(503, b"Fake state unavailable", "text/plain",
                               sid if new else None)
-        if path.startswith("/api/") or path == "/graphql":
+        if self.server.fake_api.is_api_path(path):
             body = None
             if self.command in ("POST", "PUT", "PATCH"):
                 try:
@@ -512,7 +519,7 @@ class MirrorHandler(BaseHTTPRequestHandler):
             if match and status == 200:
                 extra.append((
                     "Content-Disposition",
-                    f'attachment; filename="lanport-export-{match.group(1)}.json"',
+                    f'attachment; filename="decoy-export-{match.group(1)}.json"',
                 ))
             return self._send(status, payload, "application/json; charset=utf-8",
                               sid if new else None, extra)
