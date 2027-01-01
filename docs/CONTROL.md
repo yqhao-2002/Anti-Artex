@@ -41,4 +41,4 @@ Patrol Agent 在独立管理进程中核验镜像证据，只把固定行为标�
     # 私下设置 ANTI_ARTEX_PATROL_MODEL_TOKEN
     python3 -m anti_artex.patrol_agent --bundle work/lanport-bundle --evidence work/lanport-state/evidence.sqlite3 --control-dir work/control --agent-mode shared --poll-seconds 5
 
-`--poll-seconds 0` 只巡检一次；没有模型配置时返回 `model_not_configured`。管理容器的配置见 [部署](DEPLOYMENT.md)。当前巡检不做访问者身份归属；生产环境仍需设置模型调用额度、保留期限和审计链头外部锚定。
+`--poll-seconds 0` 只巡检一次；没有模型配置时返回 `model_not_configured`。默认最多每小时调用模型 30 次，同一会话两次模型调用至少间隔 60 秒；校验失败后的同轮重试也计入小时额度。可通过 `--max-model-calls-per-hour`、`--session-cooldown-seconds` 或 Compose 的 `ANTI_ARTEX_PATROL_MAX_CALLS_PER_HOUR`、`ANTI_ARTEX_PATROL_SESSION_COOLDOWN_SECONDS` 调整。预算保存在管理卷的 `patrol_budget.sqlite3`，重启后继续生效。模型出错或预算用尽时，本次触发事件标为已处理，镜像继续使用预设响应；后续新事件仍可在额度恢复时触发。管理容器的配置见 [部署](DEPLOYMENT.md)。当前巡检不做访问者身份归属；生产环境仍需设置保留期限和审计链头外部锚定。

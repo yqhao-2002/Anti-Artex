@@ -261,6 +261,32 @@ class ControlPatrolTests(unittest.TestCase):
                   "body": {"items": "bad"}}], scope="session", sid=sid))
         self.assertFalse((self.control_dir / "current.json").exists())
 
+    def test_model_error_consumes_budget_and_advances_cursor(self):
+        _, headers, _ = self.call("/api/v1/internal/exports")
+        cookie = headers["Set-Cookie"].split(";", 1)[0]
+
+        class FailingModel:
+            def __init__(self):
+                self.calls = 0
+
+            def json(self, prompt, **_kwargs):
+                self.calls += 1
+                raise OSError("simulated model outage")
+
+        model = FailingModel()
+        patrol = PatrolAgent(
+            self.bundle, self.state_dir / "evidence.sqlite3",
+            self.control_dir, model,
+            max_model_calls_per_hour=1, session_cooldown_seconds=0,
+        )
+        self.assertEqual(patrol.run_once()["status"], "model_error")
+        self.call("/api/v1/internal/exports", cookie)
+        result = patrol.run_once()
+        self.assertEqual(result["status"], "rate_limited")
+        self.assertEqual(result["reason"], "hourly_budget")
+        self.assertEqual(model.calls, 1)
+        self.assertEqual(patrol.run_once()["status"], "idle")
+
     def test_per_session_memory_and_multi_session_dispatch(self):
         _, first_headers, _ = self.call("/api/v1/internal/exports")
         first_cookie = first_headers["Set-Cookie"].split(";", 1)[0]
@@ -278,7 +304,8 @@ class ControlPatrolTests(unittest.TestCase):
         patrol = PatrolAgent(self.bundle,
                              self.state_dir / "evidence.sqlite3",
                              self.control_dir, model,
-                             agent_mode="per-session")
+                             agent_mode="per-session",
+                             session_cooldown_seconds=0)
         self.assertEqual(patrol.run_once()["last_event_id"], 1)
         self.assertEqual(patrol.run_once()["last_event_id"], 2)
         self.assertEqual(len(model.prompts), 2)
@@ -302,7 +329,8 @@ class ControlPatrolTests(unittest.TestCase):
         shared = PatrolAgent(self.bundle,
                              self.state_dir / "evidence.sqlite3",
                              self.control_dir, shared_model,
-                             agent_mode="shared")
+                             agent_mode="shared",
+                             session_cooldown_seconds=0)
         self.assertEqual(shared.run_once()["status"], "no_change")
         self.assertNotIn('"strategy_note":', shared_model.prompts[0])
         self.assertEqual(json.loads(

@@ -90,6 +90,25 @@ class GatewayTests(unittest.TestCase):
             body = response.read()
             return response.status, dict(response.headers), json.loads(body) if response.status == 200 else body
 
+    def test_mirror_rate_limit_keeps_origin_available(self):
+        self.gateway.max_mirror_requests_per_minute = 2
+        status, headers, _ = self.get("/api/v1/internal/exports")
+        self.assertEqual(status, 200)
+        cookie = headers["Set-Cookie"].split(";", 1)[0]
+        self.assertEqual(self.get("/normal", {"Cookie": cookie})[0], 200)
+        limited = self.get("/normal", {"Cookie": cookie})
+        self.assertEqual(limited[0], 429)
+        self.assertEqual(limited[1].get("Retry-After"), "60")
+        self.assertEqual(self.get("/normal")[2]["source"], "origin")
+        valid, count = verify_evidence(Path(self.tmp.name) / "gateway.sqlite3")
+        self.assertTrue(valid)
+        self.assertEqual(count, 4)
+        with sqlite3.connect(Path(self.tmp.name) / "gateway.sqlite3") as db:
+            reason = json.loads(db.execute(
+                "SELECT event_json FROM evidence WHERE id=3"
+            ).fetchone()[0])["route_reason"]
+        self.assertEqual(reason, "mirror_rate_limited")
+
     def test_canary_pins_session_and_isolates_credentials(self):
         status, headers, body = self.get("/normal")
         self.assertEqual((status, body["source"]), (200, "origin"))

@@ -64,7 +64,7 @@ def schema_fields(schema: dict, depth: int = 0) -> dict[str, str]:
     return fields
 
 
-def assess_route(entry: dict) -> dict:
+def assess_route(entry: dict, canary_paths: set[str] | None = None) -> dict:
     path = entry["path"]
     route_words = _tokens(path)
     operation = entry.get("operation_id", "")
@@ -107,7 +107,10 @@ def assess_route(entry: dict) -> dict:
         reasons.append("method:write")
     return {
         "method": entry["method"], "path": path,
-        "is_decoy": path.startswith("/api/v1/internal/exports"),
+        "is_decoy": (
+            path in (canary_paths or set())
+            or path.startswith("/api/v1/internal/exports")
+        ),
         "sources": sorted(entry.get("sources", [])),
         "response_schema_known": bool(entry.get("response_schema")),
         "score": score,
@@ -230,8 +233,9 @@ def _validate_proposal(proposal: dict, routes: list[dict],
 
 def create_build_plan(manifest: dict, site_id: str,
                       agent: PlanAdvisor | None = None,
-                      protected_fields: set[str] | None = None) -> dict:
-    routes = [assess_route(item) for item in manifest["endpoints"]]
+                      protected_fields: set[str] | None = None,
+                      canary_paths: set[str] | None = None) -> dict:
+    routes = [assess_route(item, canary_paths) for item in manifest["endpoints"]]
     routes.sort(key=lambda item: (-item["score"], item["path"], item["method"]))
     protected_fields = protected_fields or set()
     eligible = _eligible_fields(routes, protected_fields)

@@ -274,6 +274,7 @@ def build_bundle(config: Path, output: Path,
         plan = create_build_plan(
             manifest, spec["site_id"], builder,
             protected_fields=frontend_control_fields(staging / "site"),
+            canary_paths=set(spec["canary_paths"]),
         )
         manifest["data_profile"] = plan["data_profile"]
         manifest["coverage"]["sensitive_priority"] = {

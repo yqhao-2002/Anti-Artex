@@ -21,14 +21,21 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
 
 
-def signal_for(path: str, status: int, method: str = "GET") -> str:
-    if path == "/api/v1/internal/exports" and status == 200:
+def signal_for(path: str, status: int, method: str = "GET",
+               canary_paths: set[str] | None = None,
+               api_prefixes: tuple[str, ...] = ("/api/",)) -> str:
+    canaries = canary_paths if canary_paths is not None else {
+        "/api/v1/internal/exports"
+    }
+    if path in canaries and method == "GET" and status == 200:
         return "canary_catalog"
     if path.startswith("/api/v1/internal/exports/") and path.endswith("/download") and status == 200:
         return "decoy_download"
-    if path.startswith("/api/") and status in (401, 403, 404):
+    is_api = any(path == prefix[:-1] or path.startswith(prefix)
+                 for prefix in api_prefixes)
+    if is_api and status in (401, 403, 404):
         return "api_probe"
-    if (path.startswith("/api/") and method in ("POST", "PUT", "PATCH", "DELETE")
+    if (is_api and method in ("POST", "PUT", "PATCH", "DELETE")
             and 200 <= status < 300):
         return "api_write"
     return "routine"
@@ -51,8 +58,11 @@ class Snapshot:
 class ScenarioStore:
     """Deterministic session actions and tamper-evident request history."""
 
-    def __init__(self, db_path: Path):
+    def __init__(self, db_path: Path, canary_paths: set[str] | None = None,
+                 api_prefixes: tuple[str, ...] = ("/api/",)):
         self.db_path = Path(db_path)
+        self.canary_paths = canary_paths
+        self.api_prefixes = api_prefixes
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.lock = threading.RLock()
         with self._db() as db:
@@ -130,7 +140,9 @@ class ScenarioStore:
         query_keys: list[str], query_size: int, query_hash: str,
         control_revision: int = 0,
     ) -> None:
-        signal = signal_for(path, status, method)
+        signal = signal_for(
+            path, status, method, self.canary_paths, self.api_prefixes,
+        )
         with self.lock, self._db() as db:
             action, version = db.execute(
                 "SELECT action,version FROM sessions WHERE sid=?", (sid,)

@@ -245,7 +245,8 @@ class ControlStore:
                     route = (method, path)
                     if (method not in ("GET", "POST", "PUT", "PATCH")
                             or route not in self.routes or "{" in path
-                            or path.startswith("/api/v1/internal/exports")):
+                            or path.startswith("/api/v1/internal/exports")
+                            or path in self.meta["canary_paths"]):
                         raise ValueError("Response route is not editable")
                     if kind == "api.state.set" and scope != "session":
                         raise ValueError("Fake state requires session scope")

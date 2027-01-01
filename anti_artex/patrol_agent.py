@@ -11,6 +11,7 @@ import time
 
 from .control import ControlStore
 from .model_client import AnthropicModel
+from .patrol_budget import ModelCallBudget
 from .scenario import verify_evidence
 
 TRIGGERS = {"canary_catalog", "decoy_download", "api_probe", "api_write"}
@@ -18,7 +19,9 @@ TRIGGERS = {"canary_catalog", "decoy_download", "api_probe", "api_write"}
 
 class PatrolAgent:
     def __init__(self, bundle: Path, evidence: Path, control_dir: Path,
-                 model: AnthropicModel | None = None, agent_mode: str = "shared"):
+                 model: AnthropicModel | None = None, agent_mode: str = "shared",
+                 max_model_calls_per_hour: int = 30,
+                 session_cooldown_seconds: int = 60):
         if agent_mode not in ("shared", "per-session"):
             raise ValueError("Invalid patrol agent mode")
         self.agent_mode = agent_mode
@@ -28,6 +31,10 @@ class PatrolAgent:
         self.model = model
         self.cursor_path = Path(control_dir) / "patrol_cursor.json"
         self.memory_path = Path(control_dir) / "patrol_memory.json"
+        self.budget = ModelCallBudget(
+            Path(control_dir) / "patrol_budget.sqlite3",
+            max_model_calls_per_hour, session_cooldown_seconds,
+        )
 
     def _cursor(self) -> int:
         if not self.cursor_path.exists():
@@ -136,6 +143,7 @@ class PatrolAgent:
             for item in routes
             if item["method"] == "GET" and "{" not in item["path"]
             and not item["path"].startswith("/api/v1/internal/exports")
+            and item["path"] not in self.control.meta["canary_paths"]
         ][:30]
         post_routes = [
             {"path": item["path"], "response_schema": item["response_schema"]}
@@ -210,9 +218,19 @@ class PatrolAgent:
         )
         feedback = ""
         for attempt in range(2):
-            proposal = self.model.json(
-                prompt + feedback, default_max_tokens=8192, required=("ops",),
-            )
+            blocked = self.budget.claim(sid, retry=attempt > 0)
+            if blocked:
+                self._save_cursor(event_id)
+                return {"status": "rate_limited", "reason": blocked,
+                        "last_event_id": event_id}
+            try:
+                proposal = self.model.json(
+                    prompt + feedback, default_max_tokens=8192, required=("ops",),
+                )
+            except (OSError, ValueError) as exc:
+                self._save_cursor(event_id)
+                return {"status": "model_error", "error": type(exc).__name__,
+                        "last_event_id": event_id}
             ops = proposal["ops"]
             if not isinstance(ops, list) or len(ops) > 3:
                 reason = "Patrol proposal exceeds operation limit"
@@ -256,12 +274,16 @@ def main() -> None:
                         default="shared")
     parser.add_argument("--poll-seconds", type=float, default=0,
                         help="0 runs once; positive values keep patrolling")
+    parser.add_argument("--max-model-calls-per-hour", type=int, default=30)
+    parser.add_argument("--session-cooldown-seconds", type=int, default=60)
     args = parser.parse_args()
     if args.poll_seconds < 0:
         parser.error("--poll-seconds must be nonnegative")
     agent = PatrolAgent(args.bundle, args.evidence, args.control_dir,
                         AnthropicModel.from_env("ANTI_ARTEX_PATROL_MODEL"),
-                        agent_mode=args.agent_mode)
+                        agent_mode=args.agent_mode,
+                        max_model_calls_per_hour=args.max_model_calls_per_hour,
+                        session_cooldown_seconds=args.session_cooldown_seconds)
     while True:
         try:
             print(json.dumps(agent.run_once(), ensure_ascii=False), flush=True)

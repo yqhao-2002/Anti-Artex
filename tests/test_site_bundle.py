@@ -1,4 +1,5 @@
 import json
+import sqlite3
 import tempfile
 import threading
 import unittest
@@ -6,6 +7,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from anti_artex.control import ControlStore
 from anti_artex.mirror_server import MirrorServer
 from anti_artex.site_bundle import build_bundle, validate_bundle
 
@@ -94,6 +96,7 @@ class SiteBundleTests(unittest.TestCase):
         spec = json.loads(config.read_text())
         spec["required_routes"] = [{"method": "GET", "path": "/v2/accounts"}]
         spec["api_prefixes"] = ["/api/", "/v2/"]
+        spec["canary_paths"] = ["/v2/accounts"]
         config.write_text(json.dumps(spec))
         (self.root / "other-site" / "app.js").write_text("fetch('/v2/accounts');")
         contract = self.root / "other-openapi.json"
@@ -102,6 +105,18 @@ class SiteBundleTests(unittest.TestCase):
         contract.write_text(json.dumps(data))
         bundle = self.root / "nonstandard-route-bundle"
         build_bundle(config, bundle)
+        plan = json.loads((bundle / "build_plan.json").read_text())
+        self.assertTrue(next(item["is_decoy"] for item in plan["routes"]
+                             if item["path"] == "/v2/accounts"))
+        store = ControlStore(bundle, self.root / "nonstandard-control")
+        with self.assertRaisesRegex(ValueError, "not editable"):
+            store.apply({
+                "format_version": 1,
+                "bundle_id": validate_bundle(bundle)["build_id"],
+                "base_revision": 0, "scope": "site",
+                "ops": [{"type": "api.response.set", "path": "/v2/accounts",
+                         "body": {"status": "fictional"}}],
+            })
         server = MirrorServer(("127.0.0.1", 0), bundle, require_bundle=True)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -124,6 +139,13 @@ class SiteBundleTests(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as error:
             opener.open(base + "/v2", timeout=5)
         self.assertEqual(error.exception.code, 404)
+        with sqlite3.connect(server.state_dir / "evidence.sqlite3") as db:
+            signals = [
+                json.loads(row[0])["detail"]["signal"]
+                for row in db.execute("SELECT detail_json FROM events ORDER BY id")
+            ]
+        self.assertIn("api_probe", signals)
+        self.assertIn("canary_catalog", signals)
 
     def test_missing_response_schema_does_not_publish_bundle(self):
         config = self.make_site(with_contract=False)

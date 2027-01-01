@@ -378,11 +378,16 @@ class MirrorServer(ThreadingHTTPServer):
             control_dir, self.bundle_meta["build_id"] if self.bundle_meta else "",
         )
         self.state_dir = Path(state_dir).resolve() if state_dir else self.mirror_dir / "state"
-        self.scenario = ScenarioStore(self.state_dir / "evidence.sqlite3")
         self.fake_api = FakeAPI(
             self.mirror_dir / "manifest.json",
             self.state_dir / "mock.sqlite3",
             attachment_provider=attachment_provider,
+        )
+        self.scenario = ScenarioStore(
+            self.state_dir / "evidence.sqlite3",
+            canary_paths=set(self.bundle_meta["canary_paths"])
+            if self.bundle_meta else None,
+            api_prefixes=self.fake_api.api_prefixes,
         )
         super().__init__(address, MirrorHandler)
 

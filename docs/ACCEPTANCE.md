@@ -19,3 +19,13 @@
 5. 两侧证据链有效，入口会话能关联到镜像事件。
 
 `docs/DEPLOYMENT.md` 的 `drain`、镜像停机返回 502 与恢复演练仍需单独执行。探针只说明这些边界在试验场正常工作，不能证明已复刻所有业务接口、识别了具体攻击框架或完成真实身份归属。面向新业务网站，仍须检查正常业务流程、隐藏接口、浏览器交互、容量和生产 Ingress 配置。
+
+## 有上限的并发与限流试验
+
+`anti_artex.load_probe` 只接受回环 HTTP 地址，最多 8 个会话、每会话 40 个后续请求、16 个并发工作线程。它先命中镜像包声明的诱饵，再并发访问一个已声明 GET 接口，最后确认普通新会话仍可访问原站，并校验两侧证据链。若参考入口设为 `--max-mirror-requests-per-minute 12`，可运行：
+
+```sh
+sudo python3 -m anti_artex.load_probe   --gateway-url http://127.0.0.1:18768   --bundle work/lanport-bundle   --gateway-db work/gateway-state/gateway.sqlite3   --mirror-db /var/lib/docker/volumes/anti-artex_mirror_state/_data/evidence.sqlite3   --sessions 4 --requests-per-session 20 --workers 8 --expected-limit 12
+```
+
+输出的每会话 200/429 计数、响应时间和证据链结果可用于试验场回归。它不是持续容量压测，也不代替生产入口的全局限流。

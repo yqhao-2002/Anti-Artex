@@ -20,6 +20,7 @@ import re
 import secrets
 import sqlite3
 import threading
+import time
 import urllib.error
 import urllib.request
 import uuid
@@ -107,6 +108,11 @@ class GatewayState:
                     prev_hash TEXT NOT NULL,
                     event_hash TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS mirror_rate (
+                    sid TEXT PRIMARY KEY,
+                    window_start REAL NOT NULL,
+                    request_count INTEGER NOT NULL
+                );
             """)
 
     @contextmanager
@@ -168,6 +174,29 @@ class GatewayState:
                     "UPDATE sessions SET destination='mirror' WHERE sid=?", (sid,)
                 )
             return decision
+
+    def allow_mirror_request(self, sid: str, per_minute: int) -> bool:
+        current = time.time()
+        with self.lock, self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT window_start,request_count FROM mirror_rate WHERE sid=?",
+                (sid,),
+            ).fetchone()
+            if row is None or current - row[0] >= 60:
+                db.execute(
+                    "INSERT OR REPLACE INTO mirror_rate"
+                    "(sid,window_start,request_count) VALUES(?,?,1)",
+                    (sid, current),
+                )
+                return True
+            if row[1] >= per_minute:
+                return False
+            db.execute(
+                "UPDATE mirror_rate SET request_count=request_count+1 WHERE sid=?",
+                (sid,),
+            )
+            return True
 
     def mirror_cookie(self, sid: str) -> str | None:
         with self.lock, self._db() as db:
@@ -275,7 +304,12 @@ class GatewayServer(ThreadingHTTPServer):
         self, address, origin: str, mirror: str, state_dir: Path,
         canary_paths: set[str] | None = None,
         routing_mode_path: Path | None = None,
+        max_mirror_requests_per_minute: int = 120,
     ):
+        if (type(max_mirror_requests_per_minute) is not int
+                or not 1 <= max_mirror_requests_per_minute <= 10000):
+            raise ValueError("max_mirror_requests_per_minute must be 1..10000")
+        self.max_mirror_requests_per_minute = max_mirror_requests_per_minute
         self.routing_mode_path = Path(routing_mode_path) if routing_mode_path else None
         self.origin = upstream_url(origin)
         self.mirror = upstream_url(mirror)
@@ -347,20 +381,29 @@ class GatewayHandler(BaseHTTPRequestHandler):
         decision = self.server.state.decide(
             sid, detection, self.server.router, routing_mode,
         )
+        rejection = None
         if decision.destination == "blocked":
-            data = b"Not found"
+            rejection = (404, b"Not found", decision.reason)
+        elif (decision.destination == "mirror"
+              and not self.server.state.allow_mirror_request(
+                  sid, self.server.max_mirror_requests_per_minute,
+              )):
+            rejection = (429, b"Too many requests", "mirror_rate_limited")
+        if rejection:
+            status, data, reason = rejection
             self.server.state.record(sid, {
                 "method": self.command, "path": path[:300],
                 "client_ip": self.client_address[0],
                 "risk_score": detection.risk_score,
                 "signals": detection.reasons,
                 "framework_candidates": detection.framework_candidates,
-                "destination": "blocked", "route_reason": decision.reason,
-                "routing_mode": routing_mode, "status": 404,
+                "destination": decision.destination, "route_reason": reason,
+                "routing_mode": routing_mode, "status": status,
                 "request_sha256": hashlib.sha256(body or b"").hexdigest(),
                 "response_sha256": hashlib.sha256(data).hexdigest(),
             })
-            return self._send(404, data, "text/plain", new_cookie)
+            extra = [("Retry-After", "60")] if status == 429 else None
+            return self._send(status, data, "text/plain", new_cookie, extra)
         upstream = self.server.mirror if decision.destination == "mirror" else self.server.origin
         headers = {}
         for name in ("Accept", "Accept-Language", "User-Agent", "Content-Type"):
@@ -472,6 +515,7 @@ def main():
     parser.add_argument("--bundle", help="Validated mirror bundle containing canary paths")
     parser.add_argument("--routing-mode-file", type=Path,
                         help="Management-owned file containing active or drain")
+    parser.add_argument("--max-mirror-requests-per-minute", type=int, default=120)
     args = parser.parse_args()
     if args.bundle and args.canary:
         parser.error("Use either --bundle or --canary")
@@ -486,6 +530,7 @@ def main():
         Path(args.state_dir),
         canaries,
         args.routing_mode_file,
+        args.max_mirror_requests_per_minute,
     )
     print(f"Gateway listening on 127.0.0.1:{server.server_port}", flush=True)
     server.serve_forever()
