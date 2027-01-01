@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from anti_artex.mirror_builder import build
 from anti_artex.mirror_server import MirrorServer
 
-from anti_artex.gateway import GatewayServer, upstream_url, verify_evidence
+from anti_artex.gateway import GatewayServer, origin_url, upstream_url, verify_evidence
 from anti_artex.trace_report import build_report
 from anti_artex.acceptance import run_probe, _local_base
 from anti_artex.site_bundle import build_bundle
@@ -89,6 +89,15 @@ class GatewayTests(unittest.TestCase):
         with response:
             body = response.read()
             return response.status, dict(response.headers), json.loads(body) if response.status == 200 else body
+
+    def test_remote_origin_requires_https_and_mirror_remains_local(self):
+        self.assertEqual(origin_url("https://business.example"), "https://business.example")
+        with self.assertRaises(ValueError):
+            origin_url("http://business.example")
+        with self.assertRaises(ValueError):
+            origin_url("https://user:pass@business.example")
+        with self.assertRaises(ValueError):
+            upstream_url("https://business.example")
 
     def test_mirror_rate_limit_keeps_origin_available(self):
         self.gateway.max_mirror_requests_per_minute = 2

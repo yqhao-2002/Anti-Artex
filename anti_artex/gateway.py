@@ -1,7 +1,7 @@
 """Local-only, session-sticky gateway for an origin and a synthetic mirror.
 
-This first gateway supports bounded HTTP requests and deliberately rejects remote
-upstreams. It is a testable boundary, not a production reverse proxy.
+The mirror upstream remains local; the origin may use explicit HTTPS.
+This is a testable boundary, not a production reverse proxy.
 """
 from __future__ import annotations
 
@@ -261,10 +261,24 @@ def verify_evidence(path: Path) -> tuple[bool, int]:
 
 def upstream_url(value: str) -> str:
     parsed = urlsplit(value)
-    if parsed.scheme != "http" or parsed.hostname not in LOCAL_HOSTS:
-        raise ValueError("This gateway prototype only accepts local HTTP upstreams")
+    if (parsed.scheme != "http" or parsed.hostname not in LOCAL_HOSTS
+            or parsed.username is not None or parsed.password is not None):
+        raise ValueError("Mirror upstream must be local HTTP without credentials")
     if parsed.path not in ("", "/") or parsed.query or parsed.fragment:
         raise ValueError("Upstream must be an origin URL without path or query")
+    _ = parsed.port
+    return value.rstrip("/")
+
+
+def origin_url(value: str) -> str:
+    parsed = urlsplit(value)
+    if parsed.scheme == "http":
+        return upstream_url(value)
+    if (parsed.scheme != "https" or not parsed.hostname
+            or parsed.username is not None or parsed.password is not None
+            or parsed.path not in ("", "/") or parsed.query or parsed.fragment):
+        raise ValueError("Origin upstream must be HTTPS or local HTTP")
+    _ = parsed.port
     return value.rstrip("/")
 
 
@@ -311,7 +325,7 @@ class GatewayServer(ThreadingHTTPServer):
             raise ValueError("max_mirror_requests_per_minute must be 1..10000")
         self.max_mirror_requests_per_minute = max_mirror_requests_per_minute
         self.routing_mode_path = Path(routing_mode_path) if routing_mode_path else None
-        self.origin = upstream_url(origin)
+        self.origin = origin_url(origin)
         self.mirror = upstream_url(mirror)
         if self.origin == self.mirror:
             raise ValueError("Origin and mirror must be different services")

@@ -1,0 +1,26 @@
+services:
+  ingress_trial:
+    image: ${ANTI_ARTEX_NGINX_IMAGE:-nginx:stable-alpine}
+    restart: unless-stopped
+    network_mode: host
+    user: "101:101"
+    entrypoint: ["nginx"]
+    command: ["-g", "daemon off;", "-c", "/etc/nginx/nginx.conf"]
+    read_only: true
+    volumes:
+      - ${ANTI_ARTEX_INGRESS_CONFIG:-./work/ingress-trial.conf}:/etc/nginx/nginx.conf:ro
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,uid=101,gid=101,mode=0700,size=16m
+      - /var/cache/nginx:rw,noexec,nosuid,uid=101,gid=101,mode=0700,size=16m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 64
+    mem_limit: 128m
+    healthcheck:
+      test: ["CMD", "sh", "-c", "wget -q -O /dev/null http://127.0.0.1:${ANTI_ARTEX_INGRESS_PORT:-18772}/ || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 5s

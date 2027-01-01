@@ -47,7 +47,7 @@ compose.yaml 的 mirror 只连接内部网络，preview 容器在本机回环端
 
     python3 -m anti_artex.gateway --origin http://127.0.0.1:18765 --mirror http://127.0.0.1:18769 --state-dir work/gateway-state --bundle work/lanport-bundle --port 18768
 
-这个适配器只接受本机 HTTP 上游，用于验证诱饵命中、会话固定、Cookie 隔离、哈希链审计和镜像故障关闭。参数 `--max-mirror-requests-per-minute` 默认 120，只限制已进入镜像的单个会话，超限返回 429；普通原站会话不受此限制。生产入口需在现有 Ingress/WAF 中实现同一契约，并配置 TLS、可信代理头、全局限流、容量限制和审计存储。
+这个适配器的镜像上游只接受本机 HTTP，原站支持本机 HTTP 或显式 HTTPS；用于验证诱饵命中、会话固定、Cookie 隔离、哈希链审计和镜像故障关闭。参数 `--max-mirror-requests-per-minute` 默认 120，只限制已进入镜像的单个会话，超限返回 429；普通原站会话不受此限制。生产入口需在现有 Ingress/WAF 中实现同一契约，并配置 TLS、可信代理头、全局限流、容量限制和审计存储。 可配置 Nginx 模板和回环验收见 [入口模板](INGRESS_TEMPLATE.md)。
 
 岚港云样例提供按会话生成的虚构 JSON 附件。其他会话不能读取该资料 ID。入口记录下载路径、路由原因、状态与响应摘要，并以镜像会话 ID 的摘要关联两侧证据。导出流程见 [会话关联与证据导出](TRACE.md)。开源核心不提供可执行载荷或主动获取访问者设备信息的程序。
 
