@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Anti-Artex · 试验场后台</title>
+<link rel="stylesheet" href="/static/style.css">
+<body>
+<header>
+  <div class="brand">Anti-Artex <span>试验场后台</span></div>
+  <div class="caption">只读证据视图 · 捕获代表诱饵命中后的会话分流</div>
+</header>
+<main>
+  <section class="intro">
+    <div>
+      <p class="eyebrow">观察面板</p>
+      <h1>会话与诱饵命中</h1>
+      <p>来源地址是入口观察值，不代表真实身份。框架标记只作线索。</p>
+    </div>
+    <button id="refresh" type="button">刷新数据</button>
+  </section>
+  <div id="notice" role="status"></div>
+  <section id="stats" class="stats" aria-label="统计"></section>
+  <section class="content">
+    <div class="panel">
+      <div class="panelhead">
+        <div><h2>最近会话</h2><p>显示最近证据窗口内的会话</p></div>
+        <label>状态 <select id="filter"><option value="all">全部</option><option value="captured">已捕获</option><option value="blocked">已拦截</option><option value="observed">普通观察</option></select></label>
+      </div>
+      <div class="tablewrap">
+        <table><thead><tr><th>会话</th><th>状态</th><th>入口观察地址</th><th>最后路径</th><th>请求数</th><th>最近活动</th></tr></thead><tbody id="sessions"></tbody></table>
+      </div>
+    </div>
+    <div class="panel detail">
+      <div class="panelhead"><div><h2>会话详情</h2><p>选择一条会话查看双侧证据</p></div></div>
+      <div id="detail" class="detailbody">尚未选择会话</div>
+    </div>
+  </section>
+  <footer>证据链校验失败时停止展示数据。后台不提供公开控制接口。</footer>
+</main>
+<script src="/static/app.js" defer></script>
+</body>
+</html>

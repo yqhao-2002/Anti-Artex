@@ -44,8 +44,10 @@ class PreviewHandler(BaseHTTPRequestHandler):
             key: value for key, value in self.headers.items()
             if key.lower() not in excluded
         }
-        headers["Host"] = f"{UPSTREAM_HOST}:{UPSTREAM_PORT}"
-        upstream = HTTPConnection(UPSTREAM_HOST, UPSTREAM_PORT, timeout=10)
+        host = getattr(self.server, "upstream_host", UPSTREAM_HOST)
+        port = getattr(self.server, "upstream_port", UPSTREAM_PORT)
+        headers["Host"] = f"{host}:{port}"
+        upstream = HTTPConnection(host, port, timeout=10)
         try:
             upstream.request(self.command, self.path, body=body, headers=headers)
             response = upstream.getresponse()
@@ -78,8 +80,12 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Local preview bridge")
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=8080)
+    parser.add_argument("--upstream-host", default=UPSTREAM_HOST)
+    parser.add_argument("--upstream-port", type=int, default=UPSTREAM_PORT)
     args = parser.parse_args()
     server = ThreadingHTTPServer((args.host, args.port), PreviewHandler)
+    server.upstream_host = args.upstream_host
+    server.upstream_port = args.upstream_port
     print(f"Preview listening on {args.host}:{args.port}", flush=True)
     server.serve_forever()
 

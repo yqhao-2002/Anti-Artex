@@ -67,13 +67,14 @@ manifest.json 的 coverage 会列出发现数量和缺失响应结构。接口�
 - anti_artex/site_agent.py：构建时 coding agent 的受限站点文件改动与校验。
 - anti_artex/mirror_server.py：静态资源、合成响应、虚构附件与隔离状态。
 - anti_artex/preview_proxy.py：本机预览入口；镜像容器保持内部网络隔离。
+- anti_artex/dashboard.py：只读管理后台，验证并展示入口与镜像的会话证据；通过独立代理仅在管理回环端口访问。
 - anti_artex/gateway.py：诱饵命中后的本机会话分流与审计参考实现。
 - anti_artex/scenario.py：镜像证据链和预设动作。
 - anti_artex/patrol_agent.py、anti_artex/control.py：管理侧巡检和统一受限变更接口。
 - examples/lanport/、examples/eventhouse/：两套虚构网站与仅含结构的 OpenAPI 契约。
 - tests/：接口发现、数据脱敏、状态和失败关闭测试。
 
-站点配置和构建门禁见 [通用镜像包](docs/SITE_BUNDLE.md)；构建时 AI 枚举见 [Build Plan](docs/BUILD_PLAN.md)，页面与表单构造见 [Coding Agent 构造](docs/SITE_AGENT.md)。容器样例与入口适配要求见 [最小侵入部署](docs/DEPLOYMENT.md)，受控攻击者流程见 [本机入口验收](docs/ACCEPTANCE.md)；镜像动作与证据见 [会话场景](docs/SCENARIOS.md)。管理侧模型和变更接口见 [控制接口](docs/CONTROL.md)；入口与镜像证据关联见 [证据导出](docs/TRACE.md)。当前信任边界、威胁和剩余风险见 [威胁模型](docs/THREAT_MODEL.md)。下一阶段将增加更多后端框架解析器、浏览器视觉与交互回归、复杂假业务状态机，以及生产入口适配。当前代码**没有**自动复刻任意复杂网站的保证，也**没有**可靠地认定访问者就是 ARTEX 的能力。 真实服务器的受控验收结果与未覆盖范围见 [试验场验收记录](docs/TRIAL_RESULTS.md)。
+站点配置和构建门禁见 [通用镜像包](docs/SITE_BUNDLE.md)；构建时 AI 枚举见 [Build Plan](docs/BUILD_PLAN.md)，页面与表单构造见 [Coding Agent 构造](docs/SITE_AGENT.md)。容器样例与入口适配要求见 [最小侵入部署](docs/DEPLOYMENT.md)，受控攻击者流程见 [本机入口验收](docs/ACCEPTANCE.md)；镜像动作与证据见 [会话场景](docs/SCENARIOS.md)。管理侧模型和变更接口见 [控制接口](docs/CONTROL.md)；入口与镜像证据关联见 [证据导出](docs/TRACE.md)，会话观察界面见 [只读证据后台](docs/DASHBOARD.md)。当前信任边界、威胁和剩余风险见 [威胁模型](docs/THREAT_MODEL.md)。下一阶段将增加更多后端框架解析器、浏览器视觉与交互回归、复杂假业务状态机，以及生产入口适配。当前代码**没有**自动复刻任意复杂网站的保证，也**没有**可靠地认定访问者就是 ARTEX 的能力。 真实服务器的受控验收结果与未覆盖范围见 [试验场验收记录](docs/TRIAL_RESULTS.md)。
 
 运行测试：
 

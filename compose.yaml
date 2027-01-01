@@ -50,6 +50,60 @@ services:
       - public
       - decoy
 
+  dashboard:
+    image: anti-artex-mirror:local
+    build: .
+    profiles: ["dashboard"]
+    restart: unless-stopped
+    read_only: true
+    command: ["python", "-m", "anti_artex.dashboard", "serve", "--gateway-db", "/gateway/gateway.sqlite3", "--mirror-db", "/state/evidence.sqlite3", "--password-sha256-file", "/run/dashboard-token.sha256", "--host", "0.0.0.0", "--port", "8080"]
+    volumes:
+      - ${ANTI_ARTEX_GATEWAY_STATE_DIR:-./work/gateway-state}:/gateway:ro
+      - mirror_state:/state:ro
+      - ${ANTI_ARTEX_DASHBOARD_TOKEN_SHA256_FILE:-./work/dashboard-token.sha256}:/run/dashboard-token.sha256:ro
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 64
+    mem_limit: 128m
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8080), 2).close()"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    networks:
+      - admin
+
+  dashboard_proxy:
+    image: anti-artex-mirror:local
+    build: .
+    profiles: ["dashboard"]
+    restart: unless-stopped
+    read_only: true
+    command: ["python", "-m", "anti_artex.preview_proxy", "--upstream-host", "dashboard"]
+    depends_on:
+      dashboard:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${ANTI_ARTEX_DASHBOARD_PORT:-18770}:8080"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 64
+    mem_limit: 128m
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8080), 2).close()"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    networks:
+      - admin
+      - public
+
   patrol:
     image: anti-artex-mirror:local
     build: .
@@ -82,6 +136,8 @@ services:
 networks:
   public:
   management:
+  admin:
+    internal: true
   decoy:
     internal: true
 
